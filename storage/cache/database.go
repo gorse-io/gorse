@@ -38,6 +38,7 @@ const (
 	UserToUser                       = "user-to-user"
 	UserToUserDigest                 = "user-to-user_digest"
 	UserToUserUpdateTime             = "user-to-user_update_time"
+	UserToUserUpdateAt               = "user-to-user_update_at"
 	CollaborativeFiltering           = "collaborative-filtering"
 	CollaborativeFilteringDigest     = "collaborative-filtering_digest"
 	CollaborativeFilteringUpdateTime = "collaborative-filtering_update_time"

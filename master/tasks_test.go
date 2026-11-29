@@ -359,6 +359,42 @@ func (s *MasterTestSuite) TestItemToItemIncrementalEmbedding() {
 	s.ElementsMatch([]string{"unknown"}, db.ids)
 }
 
+func (s *MasterTestSuite) TestUserToUserIncrementalEmbedding() {
+	ctx := s.T().Context()
+	db := &vectorsRecorder{Database: s.VectorClient}
+	s.VectorClient = db
+	cfg := config.UserToUserConfig{Name: "incremental", Type: "embedding", Column: "user.Labels.a"}
+	s.Config.Recommend.UserToUser = []config.UserToUserConfig{cfg}
+	start := time.Unix(1000, 0)
+	scan := func(at time.Time) error {
+		db.ids = nil
+		d := dataset.NewDataset(at, 3, 0)
+		for id, updated := range map[string]time.Time{"old": start.Add(-time.Hour), "boundary": start, "unknown": {}} {
+			d.AddUser(data.User{UserId: id, UpdateAt: updated, Labels: map[string]any{"a": []any{1.0, 2.0}, "b": []any{2.0, 1.0}}})
+		}
+		return s.updateUserToUser(ctx, d)
+	}
+	all := []string{"old", "boundary", "unknown"}
+	s.Require().NoError(scan(start))
+	s.ElementsMatch(all, db.ids)
+	db.fail = true
+	s.Require().ErrorContains(scan(start.Add(time.Hour)), "injected write failure")
+	s.Require().NoError(scan(start.Add(2 * time.Hour)))
+	s.ElementsMatch([]string{"boundary", "unknown"}, db.ids)
+	collection := vectors.UserToUserCollection(cfg.Name)
+	stored, err := db.GetVectors(ctx, collection, []string{"old"})
+	s.Require().NoError(err)
+	s.Len(stored, 1)
+	s.Require().NoError(scan(start.Add(3 * time.Hour)))
+	s.ElementsMatch([]string{"unknown"}, db.ids)
+	s.Require().NoError(db.DeleteCollection(ctx, collection))
+	s.Require().NoError(scan(start.Add(4 * time.Hour)))
+	s.ElementsMatch(all, db.ids)
+	s.Config.Recommend.UserToUser[0].Column = "user.Labels.b"
+	s.Require().NoError(scan(start.Add(5 * time.Hour)))
+	s.ElementsMatch(all, db.ids)
+}
+
 func (s *MasterTestSuite) TestUserToUser() {
 	ctx := s.T().Context()
 	// create config

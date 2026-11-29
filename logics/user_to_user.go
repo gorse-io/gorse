@@ -38,6 +38,7 @@ type UserToUserOptions struct {
 	VectorClient vectors.Database
 	VectorConfig vectors.VectorConfig
 	BatchSize    int
+	LastUpdateAt time.Time
 	TagsIDF      []float32
 	ItemsIDF     []float32
 }
@@ -117,9 +118,13 @@ func newUserToUserVectorWriter(cfg config.UserToUserConfig, timestamp time.Time,
 	if sparse {
 		distance = vectors.Dot
 	}
-	collection := vectors.UserToUserCollection(cfg.Name)
-	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, collection, distance,
+	writer := newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.UserToUserCollection(cfg.Name), distance,
 		opts.VectorConfig, timestamp, time.Time{}, opts.BatchSize, sparse)
+	if cfg.Type == "embedding" {
+		writer.increment = true
+		writer.lastUpdateAt = opts.LastUpdateAt
+	}
+	return writer
 }
 
 type embeddingUserToUser struct {
@@ -149,7 +154,7 @@ func (e *embeddingUserToUser) Add(user *data.User, _ []int32) error {
 		log.Logger().Error("invalid embedding column type", zap.Any("column", result))
 		return nil
 	}
-	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: value, Timestamp: e.scanTime})
+	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: value, Timestamp: user.UpdateAt})
 }
 
 type tagsUserToUser struct {

@@ -862,8 +862,21 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 		Type: vectors.QuantizationType(m.Config.Database.Vector.QuantizationType),
 		Bits: m.Config.Database.Vector.QuantizationBits,
 	}
+	scanTime := dataset.GetTimestamp()
+	var checkpoints []cache.Value
 	for _, cfg := range m.Config.Recommend.UserToUser {
-		recommender, err := logics.NewUserToUser(cfg, dataset.GetTimestamp(), &logics.UserToUserOptions{
+		var lastUpdateAt time.Time
+		if cfg.Type == "embedding" {
+			updateAt := cache.Key(cache.GlobalMeta, cache.UserToUserUpdateAt, cfg.Hash(&m.Config.Recommend))
+			var err error
+			lastUpdateAt, err = m.CacheClient.Get(ctx, updateAt).Time()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			checkpoints = append(checkpoints, cache.Time(updateAt, scanTime))
+		}
+		recommender, err := logics.NewUserToUser(cfg, scanTime, &logics.UserToUserOptions{
+			LastUpdateAt: lastUpdateAt,
 			Context:      ctx,
 			VectorClient: m.VectorClient,
 			VectorConfig: vectorConfig,
@@ -878,14 +891,16 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 	}
 
 	// Add users to user-to-user recommender
-	if err := parallel.ForEach(ctx, dataset.GetUsers(), m.Config.Master.NumJobs, func(i int, user data.User) {
+	users := dataset.GetUsers()
+	if err := parallel.Parallel(ctx, len(users), m.Config.Master.NumJobs, func(_ int, i int) error {
+		user := users[i]
 		for _, recommender := range userToUserRecommenders {
 			if err := recommender.Add(&user, dataset.GetUserFeedback()[i]); err != nil {
-				log.Logger().Error("failed to add user to user-to-user recommender",
-					zap.String("user_id", user.UserId), zap.Error(err))
+				return errors.Wrapf(err, "add user %q to user-to-user recommender", user.UserId)
 			}
 			span.Add(1)
 		}
+		return nil
 	}); err != nil {
 		return errors.WithStack(err)
 	}
@@ -895,7 +910,10 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 			return errors.WithStack(err)
 		}
 	}
-	return nil
+	if len(checkpoints) == 0 {
+		return nil
+	}
+	return errors.WithStack(m.CacheClient.Set(ctx, checkpoints...))
 }
 
 func (m *Master) trainCollaborativeFiltering(parent context.Context, trainSet, testSet dataset.CFSplit) error {
