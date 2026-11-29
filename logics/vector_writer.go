@@ -44,14 +44,17 @@ type VectorWriter struct {
 	collection   string
 	distance     vectors.Distance
 	vectorConfig vectors.VectorConfig
-	timestamp    time.Time
+	scanTime     time.Time
+	lastUpdateAt time.Time
 	batchSize    int
 	sparse       bool
+	increment    bool
 
-	mu               sync.Mutex
-	dimension        *int
-	collectionExists bool
-	buffer           []vectors.Vector
+	mu                sync.Mutex
+	dimension         *int
+	collectionExists  bool
+	collectionCreated bool
+	buffer            []vectors.Vector
 }
 
 func newSimilarityVectorWriter(
@@ -60,7 +63,8 @@ func newSimilarityVectorWriter(
 	collection string,
 	distance vectors.Distance,
 	vectorConfig vectors.VectorConfig,
-	timestamp time.Time,
+	scanTime time.Time,
+	lastUpdateAt time.Time,
 	batchSize int,
 	sparse bool,
 ) *VectorWriter {
@@ -76,7 +80,8 @@ func newSimilarityVectorWriter(
 		collection:   collection,
 		distance:     distance,
 		vectorConfig: vectorConfig,
-		timestamp:    timestamp,
+		scanTime:     scanTime,
+		lastUpdateAt: lastUpdateAt,
 		batchSize:    batchSize,
 		sparse:       sparse,
 	}
@@ -116,7 +121,13 @@ func (w *VectorWriter) Clean() error {
 	if err := w.flushLocked(); err != nil {
 		return err
 	}
-	if err := w.client.DeleteVectors(w.ctx, w.collection, w.timestamp); errors.Is(err, storage.ErrNotFound) {
+	if w.increment {
+		if !w.collectionExists {
+			return nil
+		}
+		return errors.WithStack(w.client.Optimize(w.ctx, w.collection))
+	}
+	if err := w.client.DeleteVectors(w.ctx, w.collection, w.scanTime); errors.Is(err, storage.ErrNotFound) {
 		return nil
 	} else if err != nil {
 		return errors.WithStack(err)
@@ -152,6 +163,7 @@ func (w *VectorWriter) ensureCollectionLocked() error {
 		if err = w.client.AddCollection(w.ctx, w.collection, dimension, w.distance, w.vectorConfig); err != nil {
 			return errors.WithStack(err)
 		}
+		w.collectionCreated = true
 	}
 	w.collectionExists = true
 	return nil
@@ -193,6 +205,22 @@ func (w *VectorWriter) flushLocked() error {
 	}
 	if err := w.ensureCollectionLocked(); err != nil {
 		return err
+	}
+	if !w.lastUpdateAt.IsZero() {
+		// Validate the schema with the full batch before filtering: a new or
+		// recreated collection needs even the unchanged embeddings.
+		changed := w.buffer[:0]
+		for _, v := range w.buffer {
+			if !w.collectionCreated && !v.Timestamp.IsZero() && v.Timestamp.Before(w.lastUpdateAt) {
+				continue
+			}
+			v.Timestamp = w.scanTime
+			changed = append(changed, v)
+		}
+		w.buffer = changed
+		if len(w.buffer) == 0 {
+			return nil
+		}
 	}
 	if err := w.client.AddVectors(w.ctx, w.collection, w.buffer); err != nil {
 		return errors.WithStack(err)

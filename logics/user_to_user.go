@@ -119,7 +119,7 @@ func newUserToUserVectorWriter(cfg config.UserToUserConfig, timestamp time.Time,
 	}
 	collection := vectors.UserToUserCollection(cfg.Name)
 	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, collection, distance,
-		opts.VectorConfig, timestamp, opts.BatchSize, sparse)
+		opts.VectorConfig, timestamp, time.Time{}, opts.BatchSize, sparse)
 }
 
 type embeddingUserToUser struct {
@@ -149,7 +149,7 @@ func (e *embeddingUserToUser) Add(user *data.User, _ []int32) error {
 		log.Logger().Error("invalid embedding column type", zap.Any("column", result))
 		return nil
 	}
-	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: value, Timestamp: e.timestamp})
+	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: value, Timestamp: e.scanTime})
 }
 
 type tagsUserToUser struct {
@@ -182,7 +182,7 @@ func (t *tagsUserToUser) Add(user *data.User, _ []int32) error {
 	slices.Sort(ids)
 	vector := newSparseVector(ids, t.idf, 0)
 	vector.Id = user.UserId
-	vector.Timestamp = t.timestamp
+	vector.Timestamp = t.scanTime
 	return t.VectorWriter.Add(vector)
 }
 
@@ -205,7 +205,7 @@ func (i *itemsUserToUser) Add(user *data.User, feedback []int32) error {
 	slices.Sort(feedback)
 	vector := newSparseVector(feedback, i.idf, 0)
 	vector.Id = user.UserId
-	vector.Timestamp = i.timestamp
+	vector.Timestamp = i.scanTime
 	return i.VectorWriter.Add(vector)
 }
 
@@ -232,6 +232,6 @@ func (a *autoUserToUser) Add(user *data.User, feedback []int32) error {
 	vector := newSparseVector(tagIDs, a.tagsIDF, 0)
 	vector = appendSparseVector(vector, feedback, a.itemsIDF, uint32(len(a.tagsIDF)))
 	vector.Id = user.UserId
-	vector.Timestamp = a.timestamp
+	vector.Timestamp = a.scanTime
 	return a.VectorWriter.Add(vector)
 }

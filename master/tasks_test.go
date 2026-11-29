@@ -24,6 +24,7 @@ import (
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
+	"github.com/gorse-io/gorse/dataset"
 	"github.com/gorse-io/gorse/logics"
 	"github.com/gorse-io/gorse/model/cf"
 	"github.com/gorse-io/gorse/model/ctr"
@@ -237,6 +238,125 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	similar, err = logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
+}
+
+type vectorsRecorder struct {
+	vectors.Database
+	ids  []string
+	fail bool
+}
+
+func (d *vectorsRecorder) AddVectors(ctx context.Context, name string, batch []vectors.Vector) error {
+	for _, v := range batch {
+		d.ids = append(d.ids, v.Id)
+	}
+	if d.fail {
+		d.fail = false
+		return fmt.Errorf("injected write failure")
+	}
+	return d.Database.AddVectors(ctx, name, batch)
+}
+
+func (s *MasterTestSuite) TestItemToItemIncrementalEmbedding() {
+	ctx := s.T().Context()
+	db := &vectorsRecorder{Database: s.VectorClient}
+	s.VectorClient = db
+	cfg := config.ItemToItemConfig{Name: "incremental", Type: "embedding", Column: "item.Labels.a"}
+	s.Config.Recommend.ItemToItem = []config.ItemToItemConfig{cfg}
+	start := time.Unix(1000, 0)
+	labels := map[string]any{"a": []any{1.0, 2.0}, "b": []any{2.0, 1.0}}
+	old := data.Item{ItemId: "old", UpdateAt: start.Add(-time.Hour), Labels: labels}
+	changed := data.Item{ItemId: "changed", UpdateAt: start, Labels: labels}
+	unknown := data.Item{ItemId: "unknown", Labels: labels}
+
+	// The first scan writes every embedding and saves the scan time as its checkpoint.
+	d := dataset.NewDataset(start, 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+	updateAt := cache.Key(cache.GlobalMeta, cache.ItemToItemUpdateAt, cfg.Hash(&s.Config.Recommend))
+	checkpoint, err := s.CacheClient.Get(ctx, updateAt).Time()
+	s.Require().NoError(err)
+	s.True(checkpoint.Equal(start))
+
+	// The next scan rewrites items updated exactly at the checkpoint or with no update time.
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+	s.ElementsMatch([]string{"changed", "unknown"}, db.ids)
+	// The older embedding survives both scans.
+	name := vectors.ItemToItemCollection(cfg.Name)
+	stored, err := db.GetVectors(ctx, name, []string{"old"})
+	s.Require().NoError(err)
+	s.Len(stored, 1)
+
+	// A failed batch flush preserves the last successful scan's checkpoint.
+	db.fail = true
+	db.ids = nil
+	changed.UpdateAt = start.Add(time.Hour)
+	d = dataset.NewDataset(start.Add(2*time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().ErrorContains(s.updateItemToItem(ctx, d), "injected write failure")
+	checkpoint, err = s.CacheClient.Get(ctx, updateAt).Time()
+	s.Require().NoError(err)
+	s.True(checkpoint.Equal(start.Add(time.Hour)))
+
+	// The retry resumes from that checkpoint and writes the same two embeddings.
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(3*time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+	s.ElementsMatch([]string{"changed", "unknown"}, db.ids)
+
+	// Switching the embedding column gives the recommender a new checkpoint key and triggers a full scan.
+	s.Config.Recommend.ItemToItem[0].Column = "item.Labels.b"
+	db.ids = nil
+	changed.UpdateAt = start
+	d = dataset.NewDataset(start.Add(4*time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+
+	// A deleted collection must be rebuilt with every embedding, even when a checkpoint exists.
+	s.Require().NoError(db.DeleteCollection(ctx, name))
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(5*time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+
+	// Temporarily disabling the recommender should preserve its checkpoint.
+	enabled := s.Config.Recommend.ItemToItem
+	s.Config.Recommend.ItemToItem = nil
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(6*time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+
+	// Re-enabling the same configuration rewrites only the item with no update time.
+	s.Config.Recommend.ItemToItem = enabled
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(7*time.Hour), 0, 3)
+	d.AddItem(old)
+	d.AddItem(changed)
+	d.AddItem(unknown)
+	s.Require().NoError(s.updateItemToItem(ctx, d))
+	s.ElementsMatch([]string{"unknown"}, db.ids)
 }
 
 func (s *MasterTestSuite) TestUserToUser() {

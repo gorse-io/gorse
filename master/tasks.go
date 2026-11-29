@@ -800,8 +800,21 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 		Bits: m.Config.Database.Vector.QuantizationBits,
 	}
 	itemToItemRecommenders := make([]logics.ItemToItem, 0, len(m.Config.Recommend.ItemToItem))
+	scanTime := dataset.GetTimestamp()
+	var checkpoints []cache.Value
 	for _, cfg := range m.Config.Recommend.ItemToItem {
+		var lastUpdateAt time.Time
+		if cfg.Type == "embedding" {
+			updateAt := cache.Key(cache.GlobalMeta, cache.ItemToItemUpdateAt, cfg.Hash(&m.Config.Recommend))
+			var err error
+			lastUpdateAt, err = m.CacheClient.Get(ctx, updateAt).Time()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			checkpoints = append(checkpoints, cache.Time(updateAt, scanTime))
+		}
 		recommender, err := logics.NewItemToItem(cfg, dataset.GetTimestamp(), &logics.ItemToItemOptions{
+			LastUpdateAt: lastUpdateAt,
 			Context:      ctx,
 			VectorClient: m.VectorClient,
 			VectorConfig: vectorConfig,
@@ -833,7 +846,7 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 			return errors.WithStack(err)
 		}
 	}
-	return nil
+	return errors.WithStack(m.CacheClient.Set(ctx, checkpoints...))
 }
 
 func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Dataset) error {
