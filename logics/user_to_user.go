@@ -119,7 +119,7 @@ func newUserToUserVectorWriter(cfg config.UserToUserConfig, timestamp time.Time,
 	}
 	collection := vectors.UserToUserCollection(cfg.Name)
 	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, collection, distance,
-		opts.VectorConfig, timestamp, opts.BatchSize, sparse)
+		opts.VectorConfig, timestamp, time.Time{}, opts.BatchSize, sparse)
 }
 
 type embeddingUserToUser struct {

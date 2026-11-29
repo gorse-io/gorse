@@ -817,13 +817,13 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 			next[key] = dataset.GetTimestamp().Truncate(time.Millisecond)
 		}
 		recommender, err := logics.NewItemToItem(cfg, dataset.GetTimestamp(), &logics.ItemToItemOptions{
-			PreviousScanStart: previous[key],
-			Context:           ctx,
-			VectorClient:      m.VectorClient,
-			VectorConfig:      vectorConfig,
-			BatchSize:         batchSize,
-			TagsIDF:           dataset.GetItemColumnValuesIDF(),
-			UsersIDF:          dataset.GetUserIDF(),
+			LastUpdateAt: previous[key],
+			Context:      ctx,
+			VectorClient: m.VectorClient,
+			VectorConfig: vectorConfig,
+			BatchSize:    batchSize,
+			TagsIDF:      dataset.GetItemColumnValuesIDF(),
+			UsersIDF:     dataset.GetUserIDF(),
 		})
 		if err != nil {
 			return errors.WithStack(err)

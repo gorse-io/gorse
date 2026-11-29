@@ -34,13 +34,13 @@ import (
 )
 
 type ItemToItemOptions struct {
-	PreviousScanStart time.Time // Direct embeddings only; zero requests a full scan.
-	Context           context.Context
-	VectorClient      vectors.Database
-	VectorConfig      vectors.VectorConfig
-	BatchSize         int
-	TagsIDF           []float32
-	UsersIDF          []float32
+	Context      context.Context
+	VectorClient vectors.Database
+	VectorConfig vectors.VectorConfig
+	BatchSize    int
+	LastUpdateAt time.Time
+	TagsIDF      []float32
+	UsersIDF     []float32
 }
 
 type ItemToItem interface {
@@ -113,13 +113,13 @@ func NewItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemT
 	}
 }
 
-func newItemToItemVectorWriter(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions, sparse bool) *VectorWriter {
+func newItemToItemVectorWriter(cfg config.ItemToItemConfig, timestamp, lastUpdateAt time.Time, opts *ItemToItemOptions, sparse bool) *VectorWriter {
 	distance := vectors.Euclidean
 	if sparse {
 		distance = vectors.Dot
 	}
 	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.ItemToItemCollection(cfg.Name), distance,
-		opts.VectorConfig, timestamp, opts.BatchSize, sparse)
+		opts.VectorConfig, timestamp, lastUpdateAt, opts.BatchSize, sparse)
 }
 
 type embeddingItemToItem struct {
@@ -132,10 +132,8 @@ func newEmbeddingItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, op
 	if err != nil {
 		return nil, err
 	}
-	writer := newItemToItemVectorWriter(cfg, timestamp, opts, false)
-	writer.previousScanStart = opts.PreviousScanStart
 	return &embeddingItemToItem{
-		VectorWriter: writer,
+		VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts.LastUpdateAt, opts, false),
 		columnFunc:   columnFunc,
 	}, nil
 }
@@ -145,16 +143,12 @@ func (e *embeddingItemToItem) Add(item *data.Item, _ []int32) error {
 	if !ok || len(embedding) == 0 {
 		return nil
 	}
-	timestamp := e.timestamp
-	if !e.previousScanStart.IsZero() {
-		timestamp = item.UpdateAt
-	}
 	return e.VectorWriter.Add(vectors.Vector{
 		Id:         item.ItemId,
 		HValues:    embedding,
 		IsHidden:   item.IsHidden,
 		Categories: item.Categories,
-		Timestamp:  timestamp,
+		Timestamp:  item.UpdateAt,
 	})
 }
 
@@ -183,7 +177,7 @@ func newTagsItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *I
 	if err != nil {
 		return nil, err
 	}
-	return &tagsItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, true), columnFunc: columnFunc, idf: idf}, nil
+	return &tagsItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), columnFunc: columnFunc, idf: idf}, nil
 }
 
 func (t *tagsItemToItem) Add(item *data.Item, _ []int32) error {
@@ -213,7 +207,7 @@ func newUsersItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *
 	if cfg.Column != "" {
 		return nil, errors.New("column is not supported in users item-to-item")
 	}
-	return &usersItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, true), idf: idf}, nil
+	return &usersItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), idf: idf}, nil
 }
 
 func (u *usersItemToItem) Add(item *data.Item, feedback []int32) error {
@@ -233,7 +227,7 @@ type autoItemToItem struct {
 }
 
 func newAutoItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions, tagsIDF, usersIDF []float32) (ItemToItem, error) {
-	return &autoItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, true), tagsIDF: tagsIDF, usersIDF: usersIDF}, nil
+	return &autoItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), tagsIDF: tagsIDF, usersIDF: usersIDF}, nil
 }
 
 func (a *autoItemToItem) Add(item *data.Item, feedback []int32) error {
