@@ -177,21 +177,23 @@ func (suite *ItemToItemTestSuite) TestEmbedding() {
 func (suite *ItemToItemTestSuite) TestClean() {
 	ctx := suite.T().Context()
 	timestamp := time.Now().UTC().Truncate(time.Millisecond)
-	cfg := config.ItemToItemConfig{Name: "cleanup", Type: "embedding", Column: "item.Labels.embedding"}
+	cfg := config.ItemToItemConfig{Name: "cleanup", Type: "tags", Column: "item.Labels"}
 	collection := vectors.ItemToItemCollection(cfg.Name)
-	suite.NoError(suite.vectorClient.AddCollection(ctx, collection, 2, vectors.Euclidean, vectors.VectorConfig{}))
-	suite.NoError(suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
-		{Id: "stale", Values: []float32{0, 0}, Timestamp: timestamp.Add(-time.Hour)},
-		{Id: "current", Values: []float32{1, 0}, Timestamp: timestamp},
+	suite.Require().NoError(suite.vectorClient.AddCollection(ctx, collection, 0, vectors.Dot, vectors.VectorConfig{}))
+	suite.Require().NoError(suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "stale", Indices: []uint32{0}, Values: []float32{1}, Timestamp: timestamp.Add(-time.Hour)},
+		{Id: "current", Indices: []uint32{0}, Values: []float32{1}, Timestamp: timestamp},
 	}))
 
-	item2item, err := NewItemToItem(cfg, timestamp, &ItemToItemOptions{Context: ctx, VectorClient: suite.vectorClient})
-	suite.NoError(err)
-	suite.NoError(item2item.Add(&data.Item{ItemId: "new", Labels: map[string]any{"embedding": []float32{2, 0}}}, nil))
-	suite.NoError(item2item.Clean())
+	item2item, err := NewItemToItem(cfg, timestamp, &ItemToItemOptions{
+		Context: ctx, VectorClient: suite.vectorClient, TagsIDF: []float32{1},
+	})
+	suite.Require().NoError(err)
+	suite.Require().NoError(item2item.Add(&data.Item{ItemId: "new", Labels: []dataset.ID{0}}, nil))
+	suite.Require().NoError(item2item.Clean())
 
 	stored, err := suite.vectorClient.GetVectors(ctx, collection, []string{"stale", "current", "new"})
-	suite.NoError(err)
+	suite.Require().NoError(err)
 	suite.Require().Len(stored, 3)
 	suite.Equal("stale", stored[0].Id)
 	suite.Equal("current", stored[1].Id)
@@ -381,7 +383,7 @@ func (suite *ItemToItemTestSuite) TestReuseCollection() {
 			vc := vectors.VectorConfig{Type: tc.kind}
 			item := data.Item{ItemId: "incremental", Labels: map[string]any{"v": []float32{1, 2}}}
 			suite.Require().NoError(RefreshItemEmbeddings(ctx, db, cfg, vc, []string{item.ItemId}, map[string]data.Item{item.ItemId: item}, now))
-			writer := newSimilarityVectorWriter(ctx, db, name, vectors.Euclidean, vc, now, 1, false)
+			writer := newSimilarityVectorWriter(ctx, db, name, vectors.Euclidean, vc, now, time.Time{}, 1, false)
 			suite.Require().NoError(writer.Add(vectors.Vector{Id: "full", Values: []float32{3, 4}, Timestamp: now}))
 			got, err := db.GetVectors(ctx, name, []string{"incremental", "full"})
 			suite.Require().NoError(err)
