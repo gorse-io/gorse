@@ -48,6 +48,7 @@ type VectorWriter struct {
 	lastUpdateAt time.Time
 	batchSize    int
 	sparse       bool
+	increment    bool
 
 	mu                sync.Mutex
 	dimension         *int
@@ -120,8 +121,7 @@ func (w *VectorWriter) Clean() error {
 	if err := w.flushLocked(); err != nil {
 		return err
 	}
-	if !w.lastUpdateAt.IsZero() {
-		// Unchanged vectors still carry an earlier scan timestamp.
+	if w.increment {
 		if !w.collectionExists {
 			return nil
 		}

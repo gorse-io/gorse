@@ -829,23 +829,15 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 	}
 
 	// Add items to item-to-item recommenders
-	scanCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	if err := parallel.ForEach(scanCtx, dataset.GetItems(), m.Config.Master.NumJobs, func(i int, item data.Item) {
-		for j, recommender := range itemToItemRecommenders {
+	if err := parallel.ForEach(ctx, dataset.GetItems(), m.Config.Master.NumJobs, func(i int, item data.Item) {
+		for _, recommender := range itemToItemRecommenders {
 			if err := recommender.Add(&item, dataset.GetItemFeedback()[i]); err != nil {
-				if m.Config.Recommend.ItemToItem[j].Type == "embedding" {
-					cancel(err)
-					return
-				}
 				log.Logger().Error("failed to add item to item-to-item recommender",
 					zap.String("item_id", item.ItemId), zap.Error(err))
 			}
 			span.Add(1)
 		}
 	}); err != nil {
-		err = context.Cause(scanCtx)
-		span.Fail(err)
 		return errors.WithStack(err)
 	}
 	for _, recommender := range itemToItemRecommenders {

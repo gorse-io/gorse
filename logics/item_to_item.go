@@ -118,8 +118,10 @@ func newItemToItemVectorWriter(cfg config.ItemToItemConfig, scanTime, lastUpdate
 	if sparse {
 		distance = vectors.Dot
 	}
-	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.ItemToItemCollection(cfg.Name), distance,
+	writer := newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.ItemToItemCollection(cfg.Name), distance,
 		opts.VectorConfig, scanTime, lastUpdateAt, opts.BatchSize, sparse)
+	writer.increment = cfg.Type == "embedding"
+	return writer
 }
 
 type embeddingItemToItem struct {
