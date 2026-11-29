@@ -44,7 +44,7 @@ type VectorWriter struct {
 	collection   string
 	distance     vectors.Distance
 	vectorConfig vectors.VectorConfig
-	timestamp    time.Time
+	scanTime     time.Time
 	lastUpdateAt time.Time
 	batchSize    int
 	sparse       bool
@@ -62,7 +62,7 @@ func newSimilarityVectorWriter(
 	collection string,
 	distance vectors.Distance,
 	vectorConfig vectors.VectorConfig,
-	timestamp time.Time,
+	scanTime time.Time,
 	lastUpdateAt time.Time,
 	batchSize int,
 	sparse bool,
@@ -79,7 +79,7 @@ func newSimilarityVectorWriter(
 		collection:   collection,
 		distance:     distance,
 		vectorConfig: vectorConfig,
-		timestamp:    timestamp,
+		scanTime:     scanTime,
 		lastUpdateAt: lastUpdateAt,
 		batchSize:    batchSize,
 		sparse:       sparse,
@@ -127,7 +127,7 @@ func (w *VectorWriter) Clean() error {
 		}
 		return errors.WithStack(w.client.Optimize(w.ctx, w.collection))
 	}
-	if err := w.client.DeleteVectors(w.ctx, w.collection, w.timestamp); errors.Is(err, storage.ErrNotFound) {
+	if err := w.client.DeleteVectors(w.ctx, w.collection, w.scanTime); errors.Is(err, storage.ErrNotFound) {
 		return nil
 	} else if err != nil {
 		return errors.WithStack(err)
@@ -214,7 +214,7 @@ func (w *VectorWriter) flushLocked() error {
 			if !w.collectionCreated && !v.Timestamp.IsZero() && v.Timestamp.Before(w.lastUpdateAt) {
 				continue
 			}
-			v.Timestamp = w.timestamp
+			v.Timestamp = w.scanTime
 			changed = append(changed, v)
 		}
 		w.buffer = changed

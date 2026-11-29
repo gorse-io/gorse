@@ -34,6 +34,7 @@ const (
 	ItemToItem                       = "item-to-item"
 	ItemToItemDigest                 = "item-to-item_digest"
 	ItemToItemUpdateTime             = "item-to-item_update_time"
+	ItemToItemUpdateAt               = "item-to-item_update_at"
 	UserToUser                       = "user-to-user"
 	UserToUserDigest                 = "user-to-user_digest"
 	UserToUserUpdateTime             = "user-to-user_update_time"

@@ -73,14 +73,13 @@ type Master struct {
 	server.RestServer
 	grpcServer *grpc.Server
 
-	tracer             *monitor.Monitor
-	remoteProgress     sync.Map
-	cachePath          string
-	configPath         string
-	standalone         bool
-	openAIClient       *openai.Client
-	ConfigMutex        sync.RWMutex
-	itemEmbeddingScans map[itemEmbeddingScanKey]time.Time
+	tracer         *monitor.Monitor
+	remoteProgress sync.Map
+	cachePath      string
+	configPath     string
+	standalone     bool
+	openAIClient   *openai.Client
+	ConfigMutex    sync.RWMutex
 
 	// cluster meta cache
 	metaStore  meta.Database

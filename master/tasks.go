@@ -787,16 +787,7 @@ func (m *Master) LoadDataFromDatabase(
 	return ctrDataset, dataSet, nil
 }
 
-type itemEmbeddingScanKey struct {
-	config.ItemToItemConfig
-	vectors.VectorConfig
-	itemTTL uint // A wider window can admit items older than the checkpoint.
-}
-
 func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Dataset) error {
-	// A failed scan may have replaced or partially overwritten a collection.
-	previous := m.itemEmbeddingScans
-	m.itemEmbeddingScans = nil
 	if len(m.Config.Recommend.ItemToItem) == 0 {
 		return nil
 	}
@@ -809,15 +800,21 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 		Bits: m.Config.Database.Vector.QuantizationBits,
 	}
 	itemToItemRecommenders := make([]logics.ItemToItem, 0, len(m.Config.Recommend.ItemToItem))
-	next := make(map[itemEmbeddingScanKey]time.Time)
+	scanTime := dataset.GetTimestamp()
+	var checkpoints []cache.Value
 	for _, cfg := range m.Config.Recommend.ItemToItem {
-		key := itemEmbeddingScanKey{cfg, vectorConfig, m.Config.Recommend.DataSource.ItemTTL}
+		var lastUpdateAt time.Time
 		if cfg.Type == "embedding" {
-			// MongoDB stores write times at millisecond precision.
-			next[key] = dataset.GetTimestamp().Truncate(time.Millisecond)
+			updateAt := cache.Key(cache.GlobalMeta, cache.ItemToItemUpdateAt, cfg.Hash(&m.Config.Recommend))
+			var err error
+			lastUpdateAt, err = m.CacheClient.Get(ctx, updateAt).Time()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			checkpoints = append(checkpoints, cache.Time(updateAt, scanTime))
 		}
 		recommender, err := logics.NewItemToItem(cfg, dataset.GetTimestamp(), &logics.ItemToItemOptions{
-			LastUpdateAt: previous[key],
+			LastUpdateAt: lastUpdateAt,
 			Context:      ctx,
 			VectorClient: m.VectorClient,
 			VectorConfig: vectorConfig,
@@ -857,8 +854,7 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 			return errors.WithStack(err)
 		}
 	}
-	m.itemEmbeddingScans = next
-	return nil
+	return errors.WithStack(m.CacheClient.Set(ctx, checkpoints...))
 }
 
 func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Dataset) error {

@@ -264,16 +264,26 @@ func (s *MasterTestSuite) TestIncrementalItemEmbedding() {
 	cfg := config.ItemToItemConfig{Name: "incremental", Type: "embedding", Column: "item.Labels.a"}
 	s.Config.Recommend.ItemToItem = []config.ItemToItemConfig{cfg}
 	start := time.Unix(1000, 0)
+	scanMaster := &s.Master
 	scan := func(n int, changed time.Time) error {
 		db.ids = nil
 		d := dataset.NewDataset(start.Add(time.Duration(n)*time.Hour), 0, 3)
 		for id, updated := range map[string]time.Time{"old": start.Add(-time.Hour), "changed": changed, "unknown": {}} {
 			d.AddItem(data.Item{ItemId: id, UpdateAt: updated, Labels: map[string]any{"a": []any{1.0, 2.0}, "b": []any{2.0, 1.0}}})
 		}
-		return s.updateItemToItem(ctx, d)
+		return scanMaster.updateItemToItem(ctx, d)
 	}
 	s.Require().NoError(scan(0, start))
 	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+	updateAt := cache.Key(cache.GlobalMeta, cache.ItemToItemUpdateAt, cfg.Hash(&s.Config.Recommend))
+	checkpoint, err := s.CacheClient.Get(ctx, updateAt).Time()
+	s.Require().NoError(err)
+	s.True(checkpoint.Equal(start))
+	// A fresh master can resume from the same cache and vector stores.
+	scanMaster = &Master{tracer: s.tracer}
+	scanMaster.Config = s.Config
+	scanMaster.CacheClient = s.CacheClient
+	scanMaster.VectorClient = db
 	s.Require().NoError(scan(1, start))
 	s.ElementsMatch([]string{"changed", "unknown"}, db.ids)
 	name := vectors.ItemToItemCollection(cfg.Name)
@@ -282,14 +292,22 @@ func (s *MasterTestSuite) TestIncrementalItemEmbedding() {
 	s.Len(stored, 1)
 	db.fail = true
 	s.Error(scan(2, start.Add(time.Hour)))
+	s.False(s.CacheClient.Get(ctx, updateAt).Exists())
 	s.Require().NoError(scan(3, start.Add(time.Hour)))
-	s.Contains(db.ids, "changed")
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
 	s.Config.Recommend.ItemToItem[0].Column = "item.Labels.b"
 	s.Require().NoError(scan(4, start))
 	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
 	s.Require().NoError(db.DeleteCollection(ctx, name))
 	s.Require().NoError(scan(5, start))
 	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+	// Re-enabling the same digest resumes its saved scan.
+	enabled := s.Config.Recommend.ItemToItem
+	s.Config.Recommend.ItemToItem = nil
+	s.Require().NoError(scan(6, start))
+	s.Config.Recommend.ItemToItem = enabled
+	s.Require().NoError(scan(7, start))
+	s.ElementsMatch([]string{"unknown"}, db.ids)
 }
 
 func (s *MasterTestSuite) TestItemEmbeddingBatchWriteFailure() {
