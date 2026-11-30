@@ -131,11 +131,10 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 
 	// progress tracker
 	completed := make(chan struct{}, 1000)
-	progressDone := make(chan struct{})
+	var wg sync.WaitGroup
 	_, span := p.Tracer.Start(ctx, "Generate recommendation", len(users))
 
-	go func() {
-		defer close(progressDone)
+	wg.Go(func() {
 		defer util.CheckPanic()
 		completedCount, previousCount := 0, 0
 		ticker := time.NewTicker(10 * time.Second)
@@ -144,7 +143,6 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 			select {
 			case _, ok := <-completed:
 				if !ok {
-					// Report the terminal state, including work since the last tick.
 					span.End()
 					if progress != nil {
 						progress(completedCount, completedCount-previousCount)
@@ -161,7 +159,7 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 				previousCount = completedCount
 			}
 		}
-	}()
+	})
 
 	// recommendation
 	startTime := time.Now()
@@ -320,9 +318,7 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 		log.Logger().Error("recommendation was cancelled", zap.Error(err))
 	}
 	close(completed)
-	// Drain every completion and finish the final report before returning.
-	// The tracker also drains in-flight jobs when the context is canceled.
-	<-progressDone
+	wg.Wait()
 	log.Logger().Info("complete ranking recommendation",
 		zap.String("used_time", time.Since(startTime).String()))
 	UpdateUserRecommendTotal.Set(updateUserCount.Load())
