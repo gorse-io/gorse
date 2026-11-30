@@ -857,11 +857,11 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 		len(dataset.GetUsers())*len(m.Config.Recommend.UserToUser))
 	defer span.End()
 
-	userToUserRecommenders := make([]logics.UserToUser, 0, len(m.Config.Recommend.UserToUser))
 	vectorConfig := vectors.VectorConfig{
 		Type: vectors.QuantizationType(m.Config.Database.Vector.QuantizationType),
 		Bits: m.Config.Database.Vector.QuantizationBits,
 	}
+	userToUserRecommenders := make([]logics.UserToUser, 0, len(m.Config.Recommend.UserToUser))
 	scanTime := dataset.GetTimestamp()
 	var checkpoints []cache.Value
 	for _, cfg := range m.Config.Recommend.UserToUser {
@@ -875,7 +875,7 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 			}
 			checkpoints = append(checkpoints, cache.Time(updateAt, scanTime))
 		}
-		recommender, err := logics.NewUserToUser(cfg, scanTime, &logics.UserToUserOptions{
+		recommender, err := logics.NewUserToUser(cfg, dataset.GetTimestamp(), &logics.UserToUserOptions{
 			LastUpdateAt: lastUpdateAt,
 			Context:      ctx,
 			VectorClient: m.VectorClient,
@@ -890,17 +890,15 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 		userToUserRecommenders = append(userToUserRecommenders, recommender)
 	}
 
-	// Add users to user-to-user recommender
-	users := dataset.GetUsers()
-	if err := parallel.Parallel(ctx, len(users), m.Config.Master.NumJobs, func(_ int, i int) error {
-		user := users[i]
+	// Add users to user-to-user recommenders
+	if err := parallel.ForEach(ctx, dataset.GetUsers(), m.Config.Master.NumJobs, func(i int, user data.User) {
 		for _, recommender := range userToUserRecommenders {
 			if err := recommender.Add(&user, dataset.GetUserFeedback()[i]); err != nil {
-				return errors.Wrapf(err, "add user %q to user-to-user recommender", user.UserId)
+				log.Logger().Error("failed to add user to user-to-user recommender",
+					zap.String("user_id", user.UserId), zap.Error(err))
 			}
 			span.Add(1)
 		}
-		return nil
 	}); err != nil {
 		return errors.WithStack(err)
 	}
@@ -909,9 +907,6 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 			span.Fail(err)
 			return errors.WithStack(err)
 		}
-	}
-	if len(checkpoints) == 0 {
-		return nil
 	}
 	return errors.WithStack(m.CacheClient.Set(ctx, checkpoints...))
 }

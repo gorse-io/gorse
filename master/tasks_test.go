@@ -366,33 +366,106 @@ func (s *MasterTestSuite) TestUserToUserIncrementalEmbedding() {
 	cfg := config.UserToUserConfig{Name: "incremental", Type: "embedding", Column: "user.Labels.a"}
 	s.Config.Recommend.UserToUser = []config.UserToUserConfig{cfg}
 	start := time.Unix(1000, 0)
-	scan := func(at time.Time) error {
-		db.ids = nil
-		d := dataset.NewDataset(at, 3, 0)
-		for id, updated := range map[string]time.Time{"old": start.Add(-time.Hour), "boundary": start, "unknown": {}} {
-			d.AddUser(data.User{UserId: id, UpdateAt: updated, Labels: map[string]any{"a": []any{1.0, 2.0}, "b": []any{2.0, 1.0}}})
-		}
-		return s.updateUserToUser(ctx, d)
-	}
-	all := []string{"old", "boundary", "unknown"}
-	s.Require().NoError(scan(start))
-	s.ElementsMatch(all, db.ids)
-	db.fail = true
-	s.Require().ErrorContains(scan(start.Add(time.Hour)), "injected write failure")
-	s.Require().NoError(scan(start.Add(2 * time.Hour)))
-	s.ElementsMatch([]string{"boundary", "unknown"}, db.ids)
-	collection := vectors.UserToUserCollection(cfg.Name)
-	stored, err := db.GetVectors(ctx, collection, []string{"old"})
+	labels := map[string]any{"a": []any{1.0, 2.0}, "b": []any{2.0, 1.0}}
+	old := data.User{UserId: "old", UpdateAt: start.Add(-time.Hour), Labels: labels}
+	changed := data.User{UserId: "changed", UpdateAt: start, Labels: labels}
+	unknown := data.User{UserId: "unknown", Labels: labels}
+
+	// The first scan writes every embedding and saves the scan time as its checkpoint.
+	d := dataset.NewDataset(start, 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+	updateAt := cache.Key(cache.GlobalMeta, cache.UserToUserUpdateAt, cfg.Hash(&s.Config.Recommend))
+	checkpoint, err := s.CacheClient.Get(ctx, updateAt).Time()
+	s.Require().NoError(err)
+	s.True(checkpoint.Equal(start))
+
+	// The next scan rewrites users updated exactly at the checkpoint or with no update time.
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+	s.ElementsMatch([]string{"changed", "unknown"}, db.ids)
+	// The older embedding survives both scans.
+	name := vectors.UserToUserCollection(cfg.Name)
+	stored, err := db.GetVectors(ctx, name, []string{"old"})
 	s.Require().NoError(err)
 	s.Len(stored, 1)
-	s.Require().NoError(scan(start.Add(3 * time.Hour)))
-	s.ElementsMatch([]string{"unknown"}, db.ids)
-	s.Require().NoError(db.DeleteCollection(ctx, collection))
-	s.Require().NoError(scan(start.Add(4 * time.Hour)))
-	s.ElementsMatch(all, db.ids)
+
+	// A failed batch flush preserves the last successful scan's checkpoint.
+	db.fail = true
+	db.ids = nil
+	changed.UpdateAt = start.Add(time.Hour)
+	d = dataset.NewDataset(start.Add(2*time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().ErrorContains(s.updateUserToUser(ctx, d), "injected write failure")
+	checkpoint, err = s.CacheClient.Get(ctx, updateAt).Time()
+	s.Require().NoError(err)
+	s.True(checkpoint.Equal(start.Add(time.Hour)))
+
+	// The retry resumes from that checkpoint and writes the same two embeddings.
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(3*time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+	s.ElementsMatch([]string{"changed", "unknown"}, db.ids)
+
+	// Switching the embedding column gives the recommender a new checkpoint key and triggers a full scan.
 	s.Config.Recommend.UserToUser[0].Column = "user.Labels.b"
-	s.Require().NoError(scan(start.Add(5 * time.Hour)))
-	s.ElementsMatch(all, db.ids)
+	db.ids = nil
+	changed.UpdateAt = start
+	d = dataset.NewDataset(start.Add(4*time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+
+	// A deleted collection must be rebuilt with every embedding, even when a checkpoint exists.
+	s.Require().NoError(db.DeleteCollection(ctx, name))
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(5*time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+	s.ElementsMatch([]string{"old", "changed", "unknown"}, db.ids)
+
+	// Temporarily disabling the recommender should preserve its checkpoint.
+	enabled := s.Config.Recommend.UserToUser
+	s.Config.Recommend.UserToUser = nil
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(6*time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+
+	// Re-enabling the same configuration rewrites only the user with no update time.
+	s.Config.Recommend.UserToUser = enabled
+	db.ids = nil
+	d = dataset.NewDataset(start.Add(7*time.Hour), 3, 0)
+	d.AddUser(old)
+	d.AddUser(changed)
+	d.AddUser(unknown)
+	s.Require().NoError(s.updateUserToUser(ctx, d))
+	s.ElementsMatch([]string{"unknown"}, db.ids)
+
+	// An unreadable checkpoint must not be treated as the first scan.
+	updateAt = cache.Key(cache.GlobalMeta, cache.UserToUserUpdateAt, enabled[0].Hash(&s.Config.Recommend))
+	s.Require().NoError(s.CacheClient.Set(ctx, cache.String(updateAt, "not-a-time")))
+	db.ids = nil
+	s.Require().Error(s.updateUserToUser(ctx, d))
+	s.Empty(db.ids)
 }
 
 func (s *MasterTestSuite) TestUserToUser() {
