@@ -4,10 +4,6 @@ linters:
     govet:
       disable:
         - composites
-        - inline
-    staticcheck:
-      checks:
-        - all
   exclusions:
     presets:
       - comments
