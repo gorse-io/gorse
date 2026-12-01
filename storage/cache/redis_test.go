@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/gorse-io/gorse/common/log"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 )
@@ -46,22 +46,14 @@ func (suite *RedisTestSuite) SetupSuite() {
 	log.SetTestLogger(suite.T())
 	var err error
 	suite.Database, err = Open(redisDSN, "gorse_")
-	suite.NoError(err)
+	suite.Require().NoError(err)
 	// flush db
 	redisClient, ok := suite.Database.(*Redis)
 	suite.True(ok)
-	if clusterClient, ok := redisClient.client.(*redis.ClusterClient); ok {
-		err = clusterClient.ForEachMaster(suite.T().Context(), func(ctx context.Context, client *redis.Client) error {
-			return client.FlushDB(ctx).Err()
-		})
-		suite.NoError(err)
-	} else {
-		err = redisClient.client.FlushDB(suite.T().Context()).Err()
-		suite.NoError(err)
-	}
+	suite.Require().NoError(flushRedis(suite.T().Context(), redisClient))
 	// create schema
 	err = suite.Database.Init()
-	suite.NoError(err)
+	suite.Require().NoError(err)
 }
 
 func (suite *RedisTestSuite) TestEscapeCharacters() {
@@ -245,6 +237,9 @@ func (suite *RedisTestSuite) TestUpdateScoresWithPaginationAndTiedScores() {
 	}
 }
 
+func flushRedis(ctx context.Context, r *Redis) error {
+	return r.forEachPrimary(ctx, func(c rueidis.Client) error { return c.Do(ctx, c.B().Flushdb().Build()).Error() })
+}
 func TestRedis(t *testing.T) {
 	if redisDSN == "" {
 		t.Skip("REDIS_URI is not set, skipping Redis test")
@@ -270,7 +265,7 @@ func BenchmarkRedis(b *testing.B) {
 	database, err := Open(redisDSN, "gorse_")
 	assert.NoError(b, err)
 	// flush db
-	err = database.(*Redis).client.FlushDB(b.Context()).Err()
+	err = flushRedis(b.Context(), database.(*Redis))
 	assert.NoError(b, err)
 	// create schema
 	err = database.Init()
