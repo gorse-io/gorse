@@ -360,7 +360,7 @@ recommenders = ["item-to-item/neighbors", "latest"]
 # Enable tracing for REST APIs. The default value is false.
 enable_tracing = false
 
-# The type of tracing exporters should be one of "zipkin", "otlp" and "otlphttp". The default value is "otlp".
+# Tracing exporter: "otlp" (default) or "otlphttp".
 exporter = "otlp"
 
 # The endpoint of tracing collector.

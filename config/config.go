@@ -43,7 +43,6 @@ import (
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
-	"go.opentelemetry.io/otel/exporters/zipkin" //nolint:staticcheck // SA1019: Existing Zipkin endpoints do not necessarily accept OTLP.
 	"go.opentelemetry.io/otel/sdk/resource"
 	tracesdk "go.opentelemetry.io/otel/sdk/trace"
 	semconv "go.opentelemetry.io/otel/semconv/v1.8.0"
@@ -456,7 +455,7 @@ type FallbackConfig struct {
 
 type TracingConfig struct {
 	EnableTracing     bool    `mapstructure:"enable_tracing"`
-	Exporter          string  `mapstructure:"exporter" validate:"oneof=zipkin otlp otlphttp"`
+	Exporter          string  `mapstructure:"exporter" validate:"oneof=otlp otlphttp"`
 	CollectorEndpoint string  `mapstructure:"collector_endpoint"`
 	Sampler           string  `mapstructure:"sampler"`
 	Ratio             float64 `mapstructure:"ratio"`
@@ -634,11 +633,6 @@ func (config *TracingConfig) NewTracerProvider() (trace.TracerProvider, error) {
 	var exporter tracesdk.SpanExporter
 	var err error
 	switch config.Exporter {
-	case "zipkin":
-		exporter, err = zipkin.New(config.CollectorEndpoint)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
 	case "otlp":
 		client := otlptracegrpc.NewClient(otlptracegrpc.WithInsecure(), otlptracegrpc.WithEndpoint(config.CollectorEndpoint))
 		exporter, err = otlptrace.New(context.TODO(), client)
