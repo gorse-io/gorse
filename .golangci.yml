@@ -6,6 +6,4 @@ linters:
         - composites
   exclusions:
     presets:
-      - comments
-      - legacy
       - std-error-handling
