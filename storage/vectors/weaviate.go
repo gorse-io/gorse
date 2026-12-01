@@ -145,24 +145,10 @@ func (db *Weaviate) DescribeCollection(ctx context.Context, name string) (*Colle
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	var dimension int
-	if value, marked := strings.CutPrefix(class.Description, weaviateDimensionPrefix); marked {
-		dimension, err = strconv.Atoi(value)
-		if err != nil || dimension <= 0 {
-			return nil, errors.Errorf("invalid dimension metadata for collection %s: %q", name, value)
-		}
-	} else {
-		objects, err := db.client.Data().ObjectsGetter().WithClassName(class.Class).WithVector().WithLimit(1).Do(ctx)
-		if err != nil {
-			return nil, errors.WithStack(err)
-		}
-		dimension = UnknownDenseDimension
-		if len(objects) > 0 {
-			if objects[0] == nil || len(objects[0].Vector) == 0 {
-				return nil, errors.Errorf("missing vector in collection %s", name)
-			}
-			dimension = len(objects[0].Vector)
-		}
+	value, ok := strings.CutPrefix(class.Description, weaviateDimensionPrefix)
+	dimension, err := strconv.Atoi(value)
+	if !ok || err != nil || dimension <= 0 {
+		return nil, errors.Errorf("invalid dimension metadata for collection %s: %q", name, class.Description)
 	}
 	return &CollectionInfo{
 		Dimension:    dimension,
