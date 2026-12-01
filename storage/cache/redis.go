@@ -18,209 +18,185 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"maps"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/common/util"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
-	"github.com/redis/go-redis/extra/redisotel/v9"
-	"github.com/redis/go-redis/v9"
+	"github.com/redis/rueidis"
+	"github.com/redis/rueidis/rueidisotel"
 	"github.com/samber/lo"
 	semconv "go.opentelemetry.io/otel/semconv/v1.8.0"
-	"go.uber.org/zap"
 )
 
 func init() {
-	Register([]string{storage.RedisPrefix, storage.RedissPrefix}, func(path, tablePrefix string, opts ...storage.Option) (Database, error) {
-		opt, err := redis.ParseURL(path)
+	Register([]string{storage.RedisPrefix, storage.RedissPrefix, storage.RedisClusterPrefix, storage.RedissClusterPrefix}, func(path, tablePrefix string, opts ...storage.Option) (Database, error) {
+		u, err := url.Parse(path)
 		if err != nil {
 			return nil, err
 		}
-		opt.Protocol = 2
+		cluster := strings.HasSuffix(u.Scheme, "+cluster")
+		u.Scheme = strings.TrimSuffix(u.Scheme, "+cluster")
+		if u.Path == "/" {
+			u.Path = ""
+		}
+		opt, err := rueidis.ParseURL(u.String())
+		if err != nil {
+			return nil, err
+		}
+		opt.ForceSingleClient = !cluster
+		// Cache reads must work on compatible servers without CLIENT TRACKING.
+		opt.DisableCache = true
 		option := storage.NewOptions(opts...)
 		if option.RedisClientName != "" {
 			opt.ClientName = option.RedisClientName
 		}
-		database := new(Redis)
-		database.client = redis.NewClient(opt)
-		database.TablePrefix = storage.TablePrefix(tablePrefix)
-		database.maxSearchResults = option.MaxSearchResults
-		if err = redisotel.InstrumentTracing(database.client, redisotel.WithAttributes(semconv.DBSystemRedis)); err != nil {
-			log.Logger().Error("failed to add tracing for redis", zap.Error(err))
-			return nil, errors.WithStack(err)
-		}
-		return database, nil
-	})
-	Register([]string{storage.RedisClusterPrefix, storage.RedissClusterPrefix}, func(path, tablePrefix string, opts ...storage.Option) (Database, error) {
-		var newURL string
-		if strings.HasPrefix(path, storage.RedisClusterPrefix) {
-			newURL = strings.Replace(path, storage.RedisClusterPrefix, storage.RedisPrefix, 1)
-		} else if strings.HasPrefix(path, storage.RedissClusterPrefix) {
-			newURL = strings.Replace(path, storage.RedissClusterPrefix, storage.RedissPrefix, 1)
-		}
-		opt, err := redis.ParseClusterURL(newURL)
+		client, err := rueidisotel.NewClient(opt, rueidisotel.TraceAttrs(semconv.DBSystemRedis))
 		if err != nil {
 			return nil, err
 		}
-		opt.Protocol = 2
-		option := storage.NewOptions(opts...)
-		if option.RedisClientName != "" {
-			opt.ClientName = option.RedisClientName
-		}
-		database := new(Redis)
-		database.client = redis.NewClusterClient(opt)
-		database.TablePrefix = storage.TablePrefix(tablePrefix)
-		database.maxSearchResults = option.MaxSearchResults
-		if err = redisotel.InstrumentTracing(database.client, redisotel.WithAttributes(semconv.DBSystemRedis)); err != nil {
-			log.Logger().Error("failed to add tracing for redis", zap.Error(err))
-			return nil, errors.WithStack(err)
-		}
-		return database, nil
+		return &Redis{TablePrefix: storage.TablePrefix(tablePrefix), client: client, maxSearchResults: option.MaxSearchResults}, nil
 	})
 }
 
 // Redis cache storage.
 type Redis struct {
 	storage.TablePrefix
-	client           redis.UniversalClient
+	client           rueidis.Client
 	maxSearchResults int
 }
 
 // Close redis connection.
 func (r *Redis) Close() error {
-	return r.client.Close()
+	r.client.Close()
+	return nil
 }
 
 func (r *Redis) Ping() error {
-	return r.client.Ping(context.Background()).Err()
+	return r.client.Do(context.Background(), r.client.B().Ping().Build()).Error()
 }
 
-// Init nothing.
+// Init creates the search index if it does not exist.
+// Route keyless FT commands to the primary for the index name, not an arbitrary seed (possibly a replica).
 func (r *Redis) Init() error {
 	// list indices
-	indices, err := r.client.FT_List(context.Background()).Result()
-	if err != nil {
+	indices, err := r.client.Do(context.Background(), r.client.B().FtList().Build().SetSlot(r.DocumentTable())).AsStrSlice()
+	if err != nil && !rueidis.IsRedisNil(err) {
 		return errors.WithStack(err)
 	}
 	// create index
 	if !lo.Contains(indices, r.DocumentTable()) {
-		_, err = r.client.FTCreate(context.TODO(), r.DocumentTable(),
-			&redis.FTCreateOptions{
-				OnHash: true,
-				Prefix: []any{r.DocumentTable() + ":"},
-			},
-			&redis.FieldSchema{FieldName: "collection", FieldType: redis.SearchFieldTypeTag},
-			&redis.FieldSchema{FieldName: "subset", FieldType: redis.SearchFieldTypeTag},
-			&redis.FieldSchema{FieldName: "id", FieldType: redis.SearchFieldTypeTag},
-			&redis.FieldSchema{FieldName: "score", FieldType: redis.SearchFieldTypeNumeric},
-			&redis.FieldSchema{FieldName: "is_hidden", FieldType: redis.SearchFieldTypeNumeric},
-			&redis.FieldSchema{FieldName: "categories", FieldType: redis.SearchFieldTypeTag, Separator: ";"},
-			&redis.FieldSchema{FieldName: "timestamp", FieldType: redis.SearchFieldTypeNumeric},
-		).Result()
-		if err != nil && !strings.Contains(err.Error(), "Index already exists") {
+		cmd := r.client.B().FtCreate().Index(r.DocumentTable()).
+			OnHash().
+			Prefix(1).Prefix(r.DocumentTable() + ":").
+			Schema().
+			FieldName("collection").Tag().
+			FieldName("subset").Tag().
+			FieldName("id").Tag().
+			FieldName("score").Numeric().
+			FieldName("is_hidden").Numeric().
+			FieldName("categories").Tag().Separator(";").
+			FieldName("timestamp").Numeric().
+			Build().SetSlot(r.DocumentTable())
+		if err := r.client.Do(context.Background(), cmd).Error(); err != nil && !strings.Contains(err.Error(), "Index already exists") {
 			return errors.WithStack(err)
 		}
 	}
 	return nil
 }
 
-func (r *Redis) Scan(work func(string) error) error {
-	ctx := context.Background()
-	if clusterClient, isCluster := r.client.(*redis.ClusterClient); isCluster {
-		return clusterClient.ForEachMaster(ctx, func(ctx context.Context, client *redis.Client) error {
-			return r.scan(ctx, client, work)
-		})
-	} else {
-		return r.scan(ctx, r.client, work)
+// A cluster's SCAN cursor is local to one node. Skip replicas to avoid duplicate callbacks.
+func (r *Redis) forEachPrimary(ctx context.Context, f func(rueidis.Client) error) error {
+	if r.client.Mode() != rueidis.ClientModeCluster {
+		return f(r.client)
 	}
-}
-
-func (r *Redis) scan(ctx context.Context, client redis.UniversalClient, work func(string) error) error {
-	var (
-		result []string
-		cursor uint64
-		err    error
-	)
-	for {
-		result, cursor, err = client.Scan(ctx, cursor, string(r.TablePrefix)+"*", 0).Result()
+	for _, node := range r.client.Nodes() {
+		role, err := node.Do(ctx, node.B().Role().Build()).ToArray()
 		if err != nil {
-			return errors.WithStack(err)
+			return err
 		}
-		for _, key := range result {
-			if err = work(key[len(r.TablePrefix):]); err != nil {
-				return errors.WithStack(err)
+		name, err := role[0].ToString()
+		if err != nil {
+			return err
+		}
+		if name == "master" {
+			if err := f(node); err != nil {
+				return err
 			}
 		}
-		if cursor == 0 {
-			return nil
+	}
+	return nil
+}
+
+func (r *Redis) scanPages(ctx context.Context, pattern string, count int64, work func(rueidis.Client, []string) error) error {
+	return r.forEachPrimary(ctx, func(node rueidis.Client) error {
+		var cursor uint64
+		for {
+			page, err := node.Do(ctx, node.B().Scan().Cursor(cursor).Match(pattern).Count(count).Build()).AsScanEntry()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if err := work(node, page.Elements); err != nil {
+				return err
+			}
+			cursor = page.Cursor
+			if cursor == 0 {
+				return nil
+			}
+		}
+	})
+}
+
+func (r *Redis) Scan(work func(string) error) error {
+	return r.scanPages(context.Background(), string(r.TablePrefix)+"*", 100, func(_ rueidis.Client, keys []string) error {
+		for _, k := range keys {
+			if err := work(k[len(r.TablePrefix):]); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func multi(ctx context.Context, c rueidis.Client, cmds rueidis.Commands) error {
+	for _, res := range c.DoMulti(ctx, cmds...) {
+		if err := res.Error(); err != nil {
+			return errors.WithStack(err)
 		}
 	}
+	return nil
 }
 
 func (r *Redis) Purge() error {
 	ctx := context.Background()
-	if clusterClient, isCluster := r.client.(*redis.ClusterClient); isCluster {
-		return clusterClient.ForEachMaster(ctx, func(ctx context.Context, client *redis.Client) error {
-			return r.purge(ctx, client, isCluster)
-		})
-	} else {
-		return r.purge(ctx, r.client, isCluster)
-	}
+	return r.scanPages(ctx, string(r.TablePrefix)+"*", 100, func(_ rueidis.Client, keys []string) error { return r.deleteKeys(ctx, keys) })
 }
 
-func (r *Redis) purge(ctx context.Context, client redis.UniversalClient, isCluster bool) error {
-	var (
-		result []string
-		cursor uint64
-		err    error
-	)
-	for {
-		result, cursor, err = client.Scan(ctx, cursor, string(r.TablePrefix)+"*", 0).Result()
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		if len(result) > 0 {
-			if isCluster {
-				p := client.Pipeline()
-				for _, key := range result {
-					if err = p.Del(ctx, key).Err(); err != nil {
-						return errors.WithStack(err)
-					}
-				}
-				if _, err = p.Exec(ctx); err != nil {
-					return errors.WithStack(err)
-				}
-			} else {
-				if err = client.Del(ctx, result...).Err(); err != nil {
-					return errors.WithStack(err)
-				}
-			}
-		}
-		if cursor == 0 {
-			return nil
-		}
+func (r *Redis) deleteKeys(ctx context.Context, keys []string) error {
+	cmds := make(rueidis.Commands, 0, len(keys))
+	for _, k := range keys {
+		cmds = append(cmds, r.client.B().Del().Key(k).Build())
 	}
+	return multi(ctx, r.client, cmds)
 }
 
 func (r *Redis) Set(ctx context.Context, values ...Value) error {
-	p := r.client.Pipeline()
+	cmds := make(rueidis.Commands, 0, len(values))
 	for _, v := range values {
-		if err := p.Set(ctx, r.Key(v.name), v.value, 0).Err(); err != nil {
-			return errors.WithStack(err)
-		}
+		cmds = append(cmds, r.client.B().Set().Key(r.Key(v.name)).Value(v.value).Build())
 	}
-	_, err := p.Exec(ctx)
-	return errors.WithStack(err)
+	return multi(ctx, r.client, cmds)
 }
 
 // Get returns a value from Redis.
 func (r *Redis) Get(ctx context.Context, key string) *ReturnValue {
-	val, err := r.client.Get(ctx, r.Key(key)).Result()
+	val, err := r.client.Do(ctx, r.client.B().Get().Key(r.Key(key)).Build()).ToString()
 	if err != nil {
-		if err == redis.Nil {
+		if rueidis.IsRedisNil(err) {
 			return &ReturnValue{value: "", exists: false}
 		}
 		return &ReturnValue{err: err, exists: false}
@@ -230,7 +206,8 @@ func (r *Redis) Get(ctx context.Context, key string) *ReturnValue {
 
 // Delete object from Redis.
 func (r *Redis) Delete(ctx context.Context, key string) error {
-	return r.client.Del(ctx, r.Key(key)).Err()
+	cmd := r.client.B().Del().Key(r.Key(key)).Build()
+	return r.client.Do(ctx, cmd).Error()
 }
 
 func (r *Redis) documentKey(collection, subset, value string) string {
@@ -238,19 +215,26 @@ func (r *Redis) documentKey(collection, subset, value string) string {
 }
 
 func (r *Redis) AddScores(ctx context.Context, collection, subset string, documents []Score) error {
-	p := r.client.Pipeline()
+	cmds := make(rueidis.Commands, 0, len(documents))
 	for _, document := range documents {
-		p.HSet(ctx, r.documentKey(collection, subset, document.Id),
-			"collection", collection,
-			"subset", subset,
-			"id", document.Id,
-			"score", document.Score,
-			"is_hidden", document.IsHidden,
-			"categories", encodeCategories(document.Categories),
-			"timestamp", document.Timestamp.UnixMicro())
+		key := r.documentKey(collection, subset, document.Id)
+		fields := map[string]string{
+			"collection": collection,
+			"subset":     subset,
+			"id":         document.Id,
+			"score":      strconv.FormatFloat(document.Score, 'f', -1, 64),
+			"categories": encodeCategories(document.Categories),
+			"timestamp":  strconv.FormatInt(document.Timestamp.UnixMicro(), 10),
+		}
+		if document.IsHidden {
+			fields["is_hidden"] = "1"
+		} else {
+			fields["is_hidden"] = "0"
+		}
+		cmd := r.client.B().Hset().Key(key).FieldValue().FieldValueIter(maps.All(fields)).Build()
+		cmds = append(cmds, cmd)
 	}
-	_, err := p.Exec(ctx)
-	return errors.WithStack(err)
+	return multi(ctx, r.client, cmds)
 }
 
 func (r *Redis) SearchScores(ctx context.Context, collection, subset string, query []string, begin, end int) ([]Score, error) {
@@ -262,39 +246,34 @@ func (r *Redis) SearchScores(ctx context.Context, collection, subset string, que
 	for _, q := range query {
 		fmt.Fprintf(&builder, " @categories:{ %s }", escape(encodeCategory(q)))
 	}
-	options := &redis.FTSearchOptions{
-		SortBy:      []redis.FTSearchSortBy{{FieldName: "score", Desc: true}},
-		LimitOffset: begin,
-	}
+	limit := end - begin
 	if end == -1 {
-		options.Limit = 10000
-	} else {
-		options.Limit = end - begin
+		limit = 10000
 	}
-	result, err := r.client.FTSearchWithArgs(ctx, r.DocumentTable(), builder.String(), options).Result()
+	_, docs, err := r.search(ctx, builder.String(), begin, limit)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	documents := make([]Score, 0, len(result.Docs))
-	for _, doc := range result.Docs {
+	documents := make([]Score, 0, len(docs))
+	for _, doc := range docs {
 		var document Score
-		document.Id = doc.Fields["id"]
-		score, err := strconv.ParseFloat(doc.Fields["score"], 64)
+		document.Id = doc.Doc["id"]
+		score, err := strconv.ParseFloat(doc.Doc["score"], 64)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
 		document.Score = score
-		isHidden, err := strconv.ParseInt(doc.Fields["is_hidden"], 10, 64)
+		isHidden, err := strconv.ParseInt(doc.Doc["is_hidden"], 10, 64)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
 		document.IsHidden = isHidden != 0
-		categories, err := decodeCategories(doc.Fields["categories"])
+		categories, err := decodeCategories(doc.Doc["categories"])
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
 		document.Categories = categories
-		timestamp, err := strconv.ParseInt(doc.Fields["timestamp"], 10, 64)
+		timestamp, err := strconv.ParseInt(doc.Doc["timestamp"], 10, 64)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
@@ -303,6 +282,14 @@ func (r *Redis) SearchScores(ctx context.Context, collection, subset string, que
 	}
 	return documents, nil
 }
+
+func (r *Redis) search(ctx context.Context, query string, offset, limit int) (int64, []rueidis.FtSearchDoc, error) {
+	cmd := r.client.B().FtSearch().Index(r.DocumentTable()).Query(query).Sortby("score").Desc().Limit().OffsetNum(int64(offset), int64(limit)).Build().SetSlot(r.DocumentTable())
+	return r.client.Do(ctx, cmd).AsFtSearch()
+}
+
+// Do not recreate a partial hash if the document was deleted after the search.
+var updateExistingHash = rueidis.NewLuaScript(`if redis.call('EXISTS', KEYS[1]) == 1 then return redis.call('HSET', KEYS[1], unpack(ARGV)) end return 0`)
 
 func (r *Redis) UpdateScores(ctx context.Context, collections []string, subset *string, id string, patch ScorePatch) error {
 	if len(collections) == 0 {
@@ -331,53 +318,42 @@ func (r *Redis) UpdateScores(ctx context.Context, collections []string, subset *
 	offset := 0
 	for {
 		// search documents
-		result, err := r.client.FTSearchWithArgs(ctx, r.DocumentTable(), builder.String(), &redis.FTSearchOptions{
-			SortBy:      []redis.FTSearchSortBy{{FieldName: "score", Desc: true}},
-			LimitOffset: offset,
-			Limit:       limit,
-		}).Result()
+		_, docs, err := r.search(ctx, builder.String(), offset, limit)
 		if err != nil {
 			return errors.WithStack(err)
 		}
-		if len(result.Docs) == 0 {
+		if len(docs) == 0 {
 			break
 		}
 		newKeys := 0
-		for _, doc := range result.Docs {
-			if _, exists := keySet[doc.ID]; !exists {
-				keySet[doc.ID] = struct{}{}
-				keys = append(keys, doc.ID)
+		for _, doc := range docs {
+			if _, exists := keySet[doc.Key]; !exists {
+				keySet[doc.Key] = struct{}{}
+				keys = append(keys, doc.Key)
 				newKeys++
 			}
 		}
-		offset += len(result.Docs)
+		offset += len(docs)
 		// Stop when:
 		// 1) the last page is shorter than the limit (common Redis behavior), or
 		// 2) no new keys are discovered (defensive for engines with non-standard total/offset semantics).
-		if len(result.Docs) < limit || newKeys == 0 {
+		if len(docs) < limit || newKeys == 0 {
 			break
 		}
 	}
 
-	values := make([]any, 0)
+	values := make([]string, 0)
 	if patch.Score != nil {
-		values = append(values, "score", *patch.Score)
+		values = append(values, "score", strconv.FormatFloat(*patch.Score, 'g', -1, 64))
 	}
 	if patch.IsHidden != nil {
-		values = append(values, "is_hidden", *patch.IsHidden)
+		values = append(values, "is_hidden", lo.Ternary(*patch.IsHidden, "1", "0"))
 	}
 	if patch.Categories != nil {
 		values = append(values, "categories", encodeCategories(patch.Categories))
 	}
 	for _, key := range keys {
-		if err := r.client.Watch(ctx, func(tx *redis.Tx) error {
-			if exist, err := tx.Exists(ctx, key).Result(); err != nil {
-				return err
-			} else if exist == 0 {
-				return nil
-			}
-			return tx.HSet(ctx, key, values...).Err()
-		}, key); err != nil {
+		if err := updateExistingHash.Exec(ctx, r.client, []string{key}, values).Error(); err != nil {
 			return errors.WithStack(err)
 		}
 	}
@@ -400,131 +376,103 @@ func (r *Redis) DeleteScores(ctx context.Context, collections []string, conditio
 		fmt.Fprintf(&builder, " @timestamp:[-inf (%d]", condition.Before.UnixMicro())
 	}
 	for {
-		// search documents
-		result, err := r.client.FTSearchWithArgs(ctx, r.DocumentTable(), builder.String(), &redis.FTSearchOptions{
-			SortBy:      []redis.FTSearchSortBy{{FieldName: "score", Desc: true}},
-			LimitOffset: 0,
-			Limit:       10000,
-		}).Result()
+		_, docs, err := r.search(ctx, builder.String(), 0, 10000)
 		if err != nil {
 			return errors.WithStack(err)
 		}
-		// delete documents
-		p := r.client.Pipeline()
-		for _, doc := range result.Docs {
-			p.Del(ctx, doc.ID)
+		keys := make([]string, 0, len(docs))
+		for _, d := range docs {
+			keys = append(keys, d.Key)
 		}
-		_, err = p.Exec(ctx)
-		if err != nil {
-			return errors.WithStack(err)
+		if err := r.deleteKeys(ctx, keys); err != nil {
+			return err
 		}
-		// break if no more documents
-		if result.Total == len(result.Docs) {
-			break
-		}
-	}
-	return nil
-}
-
-func (r *Redis) ScanScores(ctx context.Context, callback func(collection string, id string, subset string, timestamp time.Time) error) error {
-	if clusterClient, isCluster := r.client.(*redis.ClusterClient); isCluster {
-		return clusterClient.ForEachMaster(ctx, func(ctx context.Context, client *redis.Client) error {
-			return r.scanScores(ctx, client, callback)
-		})
-	} else {
-		return r.scanScores(ctx, r.client, callback)
-	}
-}
-
-// scanScoresPageSize is the COUNT hint given to SCAN, and therefore the size of each
-// pipelined batch of HGETALL. It replaces a COUNT of 0, i.e. Redis' default of 10.
-const scanScoresPageSize = 1000
-
-func (r *Redis) scanScores(ctx context.Context, client redis.UniversalClient, callback func(collection string, id string, subset string, timestamp time.Time) error) error {
-	var (
-		result []string
-		cursor uint64
-		err    error
-	)
-	for {
-		result, cursor, err = client.Scan(ctx, cursor, r.DocumentTable()+"*", scanScoresPageSize).Result()
-		if err != nil {
-			return errors.WithStack(err)
-		}
-		if len(result) > 0 {
-			// Fetch the whole page in one round trip. The callback still runs once per
-			// key, in scan order, so the caller's semantics are unchanged -- only the
-			// number of round trips is.
-			pipe := client.Pipeline()
-			cmds := make([]*redis.MapStringStringCmd, len(result))
-			for i, key := range result {
-				cmds[i] = pipe.HGetAll(ctx, key)
-			}
-			if _, err = pipe.Exec(ctx); err != nil && !errors.Is(err, redis.Nil) {
-				return errors.WithStack(err)
-			}
-			for _, cmd := range cmds {
-				// The page was fetched in one shot, so the per-key Redis calls no longer
-				// observe cancellation on the caller's behalf. Check it here: callers rely
-				// on ScanScores returning promptly once their context is done, not only at
-				// page boundaries (see TestScanScores in database_test.go).
-				if err = ctx.Err(); err != nil {
-					return errors.WithStack(err)
-				}
-				var row map[string]string
-				row, err = cmd.Result()
-				if err != nil {
-					if errors.Is(err, redis.Nil) {
-						// The key was deleted between SCAN and HGETALL. Scanning is
-						// inherently racy, so skip it rather than failing the pass.
-						continue
-					}
-					return errors.WithStack(err)
-				}
-				var usec int64
-				usec, err = util.ParseInt[int64](row["timestamp"])
-				if err != nil {
-					return errors.WithStack(err)
-				}
-				if err = callback(row["collection"], row["id"], row["subset"], time.UnixMicro(usec).In(time.UTC)); err != nil {
-					return errors.WithStack(err)
-				}
-			}
-		}
-		if cursor == 0 {
+		if len(docs) < 10000 {
 			return nil
 		}
 	}
 }
 
-func (r *Redis) AddTimeSeriesPoints(ctx context.Context, points []TimeSeriesPoint) error {
-	p := r.client.Pipeline()
-	opt := &redis.TSOptions{DuplicatePolicy: "LAST"}
-	for _, point := range points {
-		if err := p.TSAddWithArgs(ctx, r.PointsTable()+":"+point.Name, point.Timestamp.UnixMilli(), point.Value, opt).Err(); err != nil {
-			return errors.WithStack(err)
+const scanScoresPageSize = 1000
+
+func (r *Redis) ScanScores(ctx context.Context, callback func(collection, id, subset string, timestamp time.Time) error) error {
+	return r.scanPages(ctx, r.DocumentTable()+"*", scanScoresPageSize, func(node rueidis.Client, keys []string) error {
+		cmds := make(rueidis.Commands, 0, len(keys))
+		for _, key := range keys {
+			cmds = append(cmds, node.B().Hgetall().Key(key).Build())
 		}
+		for _, resp := range node.DoMulti(ctx, cmds...) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			row, err := resp.AsStrMap()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if len(row) == 0 {
+				continue
+			}
+			usec, err := util.ParseInt[int64](row["timestamp"])
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			if err := callback(row["collection"], row["id"], row["subset"], time.UnixMicro(usec).UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (r *Redis) AddTimeSeriesPoints(ctx context.Context, points []TimeSeriesPoint) error {
+	cmds := make(rueidis.Commands, 0, len(points))
+	for _, point := range points {
+		key := r.PointsTable() + ":" + point.Name
+		ts := strconv.FormatInt(point.Timestamp.UnixMilli(), 10)
+		cmd := r.client.B().TsAdd().Key(key).Timestamp(ts).Value(point.Value).
+			OnDuplicateLast().Build()
+		cmds = append(cmds, cmd)
 	}
-	_, err := p.Exec(ctx)
-	return errors.WithStack(err)
+	return multi(ctx, r.client, cmds)
 }
 
 func (r *Redis) GetTimeSeriesPoints(ctx context.Context, name string, begin, end time.Time, duration time.Duration) ([]TimeSeriesPoint, error) {
-	result, err := r.client.TSRangeWithArgs(ctx, r.PointsTable()+":"+name, int(begin.UnixMilli()), int(end.UnixMilli()),
-		&redis.TSRangeOptions{Aggregator: redis.Last, BucketDuration: int(duration / time.Millisecond)}).Result()
-	if err != nil {
-		if redis.HasErrorPrefix(err, "TSDB: the key does not exist") ||
-			redis.HasErrorPrefix(err, "key does not exist") {
+	key := r.PointsTable() + ":" + name
+	beginTS := strconv.FormatInt(begin.UnixMilli(), 10)
+	endTS := strconv.FormatInt(end.UnixMilli(), 10)
+	cmd := r.client.B().TsRange().Key(key).
+		Fromtimestamp(beginTS).
+		Totimestamp(endTS).
+		AggregationLast().Bucketduration(int64(duration / time.Millisecond)).
+		Build()
+	result, err := r.client.Do(ctx, cmd).ToArray()
+	if e, ok := rueidis.IsRedisErr(err); ok {
+		msg := strings.TrimPrefix(e.Error(), "ERR ")
+		if strings.HasPrefix(msg, "TSDB: the key does not exist") || strings.HasPrefix(msg, "key does not exist") {
 			return []TimeSeriesPoint{}, nil
 		}
+	}
+	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	points := make([]TimeSeriesPoint, 0, len(result))
 	for _, doc := range result {
 		var point TimeSeriesPoint
+		msg, err := doc.ToArray()
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		tstmp, err := msg[0].AsInt64()
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		val, err := msg[1].AsFloat64()
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
 		point.Name = name
-		point.Value = doc.Value
-		point.Timestamp = time.UnixMilli(doc.Timestamp).UTC()
+		point.Value = val
+		point.Timestamp = time.UnixMilli(tstmp).UTC()
 		points = append(points, point)
 	}
 	return points, nil
