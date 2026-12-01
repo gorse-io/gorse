@@ -26,6 +26,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
+	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -48,16 +49,37 @@ type ItemToItem interface {
 	Clean() error
 }
 
-func QueryItemToItem(ctx context.Context, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int) ([]cache.Score, error) {
+func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int) ([]cache.Score, error) {
 	collection := vectors.ItemToItemCollection(itemToItemConfig.Name)
-	queries, err := vectorClient.GetVectors(ctx, collection, []string{itemId})
-	if err != nil {
-		return nil, errors.WithStack(err)
+	var query vectors.Vector
+	if itemToItemConfig.Type == "embedding" {
+		item, err := dataClient.GetItem(ctx, itemId)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		columnFunc, err := compileItemEmbeddingColumn(itemToItemConfig.Column)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		embedding, ok := ExtractItemEmbedding(&item, columnFunc)
+		if !ok || len(embedding) == 0 {
+			return nil, nil
+		}
+		query.HValues = embedding
+	} else {
+		queries, err := vectorClient.GetVectors(ctx, collection, []string{itemId})
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if len(queries) == 0 {
+			return nil, nil
+		}
+		query = queries[0]
 	}
-	if len(queries) == 0 {
-		return nil, nil
-	}
-	neighbors, err := vectorClient.QueryVectors(ctx, collection, queries[0], categories, n+1)
+	neighbors, err := vectorClient.QueryVectors(ctx, collection, query, categories, n+1)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -129,8 +151,12 @@ type embeddingItemToItem struct {
 	columnFunc *vm.Program
 }
 
+func compileItemEmbeddingColumn(column string) (*vm.Program, error) {
+	return expr.Compile(column, expr.Env(map[string]any{"item": data.Item{}}))
+}
+
 func newEmbeddingItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (*embeddingItemToItem, error) {
-	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"item": data.Item{}}))
+	columnFunc, err := compileItemEmbeddingColumn(cfg.Column)
 	if err != nil {
 		return nil, err
 	}

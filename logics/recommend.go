@@ -260,7 +260,7 @@ func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
 		scores := make(map[string]float64)
 		categories := make(map[string][]string)
 		for _, feedback := range userFeedback {
-			neighbors, err := QueryItemToItem(ctx, r.vectorClient, *itemToItemConfig, feedback.ItemId, r.categories, r.config.CacheSize)
+			neighbors, err := QueryItemToItem(ctx, r.dataClient, r.vectorClient, *itemToItemConfig, feedback.ItemId, r.categories, r.config.CacheSize)
 			if err != nil {
 				return nil, "", errors.WithStack(err)
 			}
