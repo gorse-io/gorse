@@ -8,10 +8,6 @@ linters:
     staticcheck:
       checks:
         - all
-        - -QF1004
-        - -QF1008
-        - -SA1019
-        - -ST1003
   exclusions:
     presets:
       - comments
