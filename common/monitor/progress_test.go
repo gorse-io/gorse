@@ -148,6 +148,17 @@ func TestProgress(t *testing.T) {
 		assert.Equal(t, 10, progress.Total)
 	})
 
+	t.Run("partial child does not exceed parent total", func(t *testing.T) {
+		ctx, parent := NewTracer("test").Start(t.Context(), "parent", 2)
+		parent.Add(2)
+		_, child := Start(ctx, "child", 2)
+		child.Add(1)
+
+		got := parent.Progress()
+		assert.Equal(t, 4, got.Total)
+		assert.Equal(t, got.Total, got.Count)
+	})
+
 	t.Run("zero-total running child does not exceed parent total", func(t *testing.T) {
 		// Regression for #1241. Parent has consumed all its own count and
 		// a Running zero-total child is registered. Old behaviour pushed

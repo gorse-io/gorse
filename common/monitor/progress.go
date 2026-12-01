@@ -167,7 +167,7 @@ func (s *Span) Progress() Progress {
 		Name:       s.name,
 		Status:     s.status,
 		Error:      s.err,
-		Count:      parentCount,
+		Count:      min(parentCount, parentTotal),
 		Total:      parentTotal,
 		StartTime:  s.start,
 		FinishTime: s.finish,
