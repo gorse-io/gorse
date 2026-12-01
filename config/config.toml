@@ -414,7 +414,7 @@ secret_access_key = ""
 
 [blob.gcs]
 
-# GCS credentials file.
+# Path to a Google Cloud service account JSON key file.
 credentials_file = ""
 
 [blob.azure]
