@@ -119,7 +119,7 @@ func TestRPC(t *testing.T) {
 	go rpcServer.Start(t)
 	defer rpcServer.Stop()
 	address := <-rpcServer.addr
-	conn, err := grpc.Dial(address, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	assert.NoError(t, err)
 	client := protocol.NewMasterClient(conn)
 	ctx := t.Context()
@@ -223,14 +223,14 @@ func TestSSL(t *testing.T) {
 	// success
 	c, err := util.NewClientCreds(o)
 	assert.NoError(t, err)
-	conn, err := grpc.Dial(address, grpc.WithTransportCredentials(c))
+	conn, err := grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(c))
 	assert.NoError(t, err)
 	client := protocol.NewMasterClient(conn)
 	_, err = client.GetMeta(t.Context(), &protocol.NodeInfo{NodeType: protocol.NodeType_Server, Uuid: "server1", Hostname: "yoga"})
 	assert.NoError(t, err)
 
 	// insecure
-	conn, err = grpc.Dial(address, grpc.WithInsecure())
+	conn, err = grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	assert.NoError(t, err)
 	client = protocol.NewMasterClient(conn)
 	_, err = client.GetMeta(t.Context(), &protocol.NodeInfo{NodeType: protocol.NodeType_Server, Uuid: "server1", Hostname: "yoga"})
@@ -245,7 +245,7 @@ func TestSSL(t *testing.T) {
 	}
 	c, err = util.NewClientCreds(o2)
 	assert.NoError(t, err)
-	conn, err = grpc.Dial(address, grpc.WithTransportCredentials(c))
+	conn, err = grpc.NewClient("passthrough:///"+address, grpc.WithTransportCredentials(c))
 	assert.NoError(t, err)
 	client = protocol.NewMasterClient(conn)
 	_, err = client.GetMeta(t.Context(), &protocol.NodeInfo{NodeType: protocol.NodeType_Server, Uuid: "server1", Hostname: "yoga"})

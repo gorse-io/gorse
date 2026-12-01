@@ -50,12 +50,12 @@ func (suite *MongoTestSuite) SetupSuite() {
 	if err == nil {
 		suite.T().Log("delete existed database:", dbName)
 	}
-	err = suite.Database.Close()
+	err = suite.Close()
 	suite.NoError(err)
 	// create schema
 	suite.Database, err = Open(mongoUri+dbName+"?authSource=admin&connect=direct", "gorse_")
 	suite.NoError(err)
-	err = suite.Database.Init()
+	err = suite.Init()
 	suite.NoError(err)
 }
 

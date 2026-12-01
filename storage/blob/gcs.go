@@ -39,7 +39,7 @@ func NewGCS(cfg config.GCSConfig, bucket string, prefix string) (*GCS, error) {
 		opts = append(opts, option.WithoutAuthentication())
 	}
 	if cfg.CredentialsFile != "" {
-		opts = append(opts, option.WithCredentialsFile(cfg.CredentialsFile))
+		opts = append(opts, option.WithAuthCredentialsFile(option.ServiceAccount, cfg.CredentialsFile))
 	}
 	client, err := storage.NewClient(context.Background(), opts...)
 	if err != nil {

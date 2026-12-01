@@ -33,11 +33,11 @@ func (suite *XvecTestSuite) SetupSuite() {
 	var err error
 	suite.Database, err = Open(storage.XvecPrefix+suite.root, "gorse_")
 	suite.Require().NoError(err)
-	suite.Require().NoError(suite.Database.Init())
+	suite.Require().NoError(suite.Init())
 }
 
 func (suite *XvecTestSuite) TearDownSuite() {
-	suite.NoError(suite.Database.Close())
+	suite.NoError(suite.Close())
 }
 
 func TestXvec(t *testing.T) {

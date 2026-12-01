@@ -179,7 +179,7 @@ func (m MongoDB) Get(ctx context.Context, name string) *ReturnValue {
 	} else if err != nil {
 		return &ReturnValue{err: errors.WithStack(err), exists: false}
 	}
-	if raw, err := r.DecodeBytes(); err != nil {
+	if raw, err := r.Raw(); err != nil {
 		return &ReturnValue{err: errors.WithStack(err), exists: false}
 	} else {
 		return &ReturnValue{value: raw.Lookup("value").StringValue(), exists: true}
