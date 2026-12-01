@@ -16,6 +16,7 @@ package meta
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 
@@ -25,7 +26,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	semconv "go.opentelemetry.io/otel/semconv/v1.12.0"
-	"golang.org/x/exp/maps"
 )
 
 const (

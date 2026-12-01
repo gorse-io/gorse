@@ -47,9 +47,9 @@ func (suite *MilvusTestSuite) SetupSuite() {
 
 func (suite *MilvusTestSuite) TestInvalidSparseCollection() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test_invalid_sparse", 0, Cosine, VectorConfig{})
+	err := suite.AddCollection(ctx, "test_invalid_sparse", 0, Cosine, VectorConfig{})
 	suite.ErrorIs(err, storage.ErrNotSupported)
-	_, err = suite.Database.DescribeCollection(ctx, "test_invalid_sparse")
+	_, err = suite.DescribeCollection(ctx, "test_invalid_sparse")
 	suite.ErrorIs(err, storage.ErrNotFound)
 }
 

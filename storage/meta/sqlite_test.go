@@ -38,12 +38,12 @@ func (suite *SQLiteTestSuite) SetupTest() {
 	suite.Database, err = Open(path, time.Second)
 	suite.NoError(err)
 	// create schema
-	err = suite.Database.Init()
+	err = suite.Init()
 	suite.NoError(err)
 }
 
 func (suite *SQLiteTestSuite) TearDownTest() {
-	suite.NoError(suite.Database.Close())
+	suite.NoError(suite.Close())
 }
 
 func TestSQLite(t *testing.T) {

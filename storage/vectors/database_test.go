@@ -59,11 +59,11 @@ func (suite *vectorsTestSuite) SetupTest() {
 
 func (suite *vectorsTestSuite) TestPurge() {
 	ctx := suite.T().Context()
-	suite.NoError(suite.Database.AddCollection(ctx, "a", defaultVectorSize, Cosine, VectorConfig{}))
-	suite.NoError(suite.Database.AddCollection(ctx, "b", defaultVectorSize, Cosine, VectorConfig{}))
+	suite.NoError(suite.AddCollection(ctx, "a", defaultVectorSize, Cosine, VectorConfig{}))
+	suite.NoError(suite.AddCollection(ctx, "b", defaultVectorSize, Cosine, VectorConfig{}))
 	suite.NoError(Purge(ctx, suite.Database))
 
-	collections, err := suite.Database.ListCollections(ctx)
+	collections, err := suite.ListCollections(ctx)
 	suite.NoError(err)
 	suite.Empty(collections)
 }
@@ -71,14 +71,14 @@ func (suite *vectorsTestSuite) TestPurge() {
 func (suite *vectorsTestSuite) TestCollections() {
 	ctx := suite.T().Context()
 	// list collections
-	collections, err := suite.Database.ListCollections(ctx)
+	collections, err := suite.ListCollections(ctx)
 	suite.NoError(err)
 	suite.Empty(collections)
 	// create collection
-	err = suite.Database.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
+	err = suite.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
 	suite.NoError(err)
 	// describe collection
-	info, err := suite.Database.DescribeCollection(ctx, "test")
+	info, err := suite.DescribeCollection(ctx, "test")
 	suite.NoError(err)
 	suite.Equal("test", info.Name)
 	if info.Dimension > 0 {
@@ -88,29 +88,29 @@ func (suite *vectorsTestSuite) TestCollections() {
 	suite.Equal(QuantizationNone, info.Type)
 	suite.Zero(info.Bits)
 	// list collections
-	collections, err = suite.Database.ListCollections(ctx)
+	collections, err = suite.ListCollections(ctx)
 	suite.NoError(err)
 	suite.Equal([]string{"test"}, collections)
 	// delete collection
-	err = suite.Database.DeleteCollection(ctx, "test")
+	err = suite.DeleteCollection(ctx, "test")
 	suite.NoError(err)
 	// describe deleted collection
-	_, err = suite.Database.DescribeCollection(ctx, "test")
+	_, err = suite.DescribeCollection(ctx, "test")
 	suite.ErrorIs(err, storage.ErrNotFound)
 	// list collections
-	collections, err = suite.Database.ListCollections(ctx)
+	collections, err = suite.ListCollections(ctx)
 	suite.NoError(err)
 	suite.Empty(collections)
 	// delete non-existent collection
-	err = suite.Database.DeleteCollection(ctx, "non-existent")
+	err = suite.DeleteCollection(ctx, "non-existent")
 	suite.Error(err)
 }
 
 func (suite *vectorsTestSuite) TestVectors() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
+	err := suite.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
 	suite.NoError(err)
-	count, err := suite.Database.CountVectors(ctx, "test")
+	count, err := suite.CountVectors(ctx, "test")
 	suite.NoError(err)
 	suite.Zero(count)
 
@@ -120,7 +120,7 @@ func (suite *vectorsTestSuite) TestVectors() {
 	vectorB[0] = 0.9
 	vectorB[1] = 0.1
 
-	err = suite.Database.AddVectors(ctx, "test", []Vector{
+	err = suite.AddVectors(ctx, "test", []Vector{
 		{
 			Id:         "a",
 			Values:     vectorA,
@@ -133,17 +133,17 @@ func (suite *vectorsTestSuite) TestVectors() {
 		},
 	})
 	suite.NoError(err)
-	count, err = suite.Database.CountVectors(ctx, "test")
+	count, err = suite.CountVectors(ctx, "test")
 	suite.NoError(err)
 	suite.Equal(int64(2), count)
 
-	results, err := suite.Database.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"cat-a"}, 10)
+	results, err := suite.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"cat-a"}, 10)
 	suite.NoError(err)
 	suite.Len(results, 1)
 	suite.Equal("a", results[0].Id)
 	suite.NotEmpty(results[0].Categories)
 
-	results, err = suite.Database.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"common"}, 10)
+	results, err = suite.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"common"}, 10)
 	suite.NoError(err)
 	suite.Len(results, 2)
 	suite.Equal("a", results[0].Id)
@@ -153,22 +153,22 @@ func (suite *vectorsTestSuite) TestVectors() {
 		suite.NotEmpty(result.Categories)
 	}
 
-	results, err = suite.Database.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"cat-a", "common"}, 10)
+	results, err = suite.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"cat-a", "common"}, 10)
 	suite.NoError(err)
 	suite.Len(results, 1)
 	suite.Equal("a", results[0].Id)
 
-	results, err = suite.Database.QueryVectors(ctx, "test", Vector{Values: vectorA}, nil, 1)
+	results, err = suite.QueryVectors(ctx, "test", Vector{Values: vectorA}, nil, 1)
 	suite.NoError(err)
 	suite.NotEmpty(results)
 	for _, result := range results {
 		suite.NotEmpty(result.Categories)
 	}
 
-	queryVectors, err := suite.Database.GetVectors(ctx, "test", []string{"a"})
+	queryVectors, err := suite.GetVectors(ctx, "test", []string{"a"})
 	suite.NoError(err)
 	suite.Require().Len(queryVectors, 1)
-	results, err = suite.Database.QueryVectors(ctx, "test", queryVectors[0], nil, 10)
+	results, err = suite.QueryVectors(ctx, "test", queryVectors[0], nil, 10)
 	suite.NoError(err)
 	suite.Require().Len(results, 2)
 	suite.Equal("a", results[0].Id)
@@ -177,24 +177,24 @@ func (suite *vectorsTestSuite) TestVectors() {
 
 func (suite *vectorsTestSuite) TestHalfVectors() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test_half", defaultVectorSize, Cosine, VectorConfig{})
+	err := suite.AddCollection(ctx, "test_half", defaultVectorSize, Cosine, VectorConfig{})
 	suite.Require().NoError(err)
 
 	vectorA := []float32{1, 0, 0, 0}
 	vectorB := []float32{0, 1, 0, 0}
-	err = suite.Database.AddVectors(ctx, "test_half", []Vector{
+	err = suite.AddVectors(ctx, "test_half", []Vector{
 		{Id: "a", Values: []float32{0}, HValues: floats.FromFloat32(vectorA), Indices: []uint32{1}},
 		{Id: "b", HValues: floats.FromFloat32(vectorB)},
 	})
 	suite.Require().NoError(err)
 
-	vectors, err := suite.Database.GetVectors(ctx, "test_half", []string{"a", "b"})
+	vectors, err := suite.GetVectors(ctx, "test_half", []string{"a", "b"})
 	suite.Require().NoError(err)
 	suite.Require().Len(vectors, 2)
 	suite.InDeltaSlice(vectorA, vectors[0].Values, 0.001)
 	suite.InDeltaSlice(vectorB, vectors[1].Values, 0.001)
 
-	results, err := suite.Database.QueryVectors(ctx, "test_half", Vector{
+	results, err := suite.QueryVectors(ctx, "test_half", Vector{
 		Values:  []float32{0},
 		HValues: floats.FromFloat32(vectorA),
 		Indices: []uint32{1},
@@ -207,7 +207,7 @@ func (suite *vectorsTestSuite) TestHalfVectors() {
 
 func (suite *vectorsTestSuite) TestGetVectors() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
+	err := suite.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
 	suite.Require().NoError(err)
 
 	timestampA := time.Now().UTC().Truncate(time.Millisecond)
@@ -225,41 +225,41 @@ func (suite *vectorsTestSuite) TestGetVectors() {
 		Categories: []string{"cat-b", "common"},
 		Timestamp:  timestampB,
 	}
-	err = suite.Database.AddVectors(ctx, "test", []Vector{vectorA, vectorB})
+	err = suite.AddVectors(ctx, "test", []Vector{vectorA, vectorB})
 	suite.Require().NoError(err)
 
-	results, err := suite.Database.GetVectors(ctx, "test", []string{"b", "missing", "a", "b"})
+	results, err := suite.GetVectors(ctx, "test", []string{"b", "missing", "a", "b"})
 	suite.Require().NoError(err)
 	suite.Equal([]Vector{vectorB, vectorA}, results)
 
-	results, err = suite.Database.GetVectors(ctx, "test", nil)
+	results, err = suite.GetVectors(ctx, "test", nil)
 	suite.Require().NoError(err)
 	suite.Empty(results)
 }
 
 func (suite *vectorsTestSuite) TestSparse() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test_sparse", 0, Dot, VectorConfig{})
+	err := suite.AddCollection(ctx, "test_sparse", 0, Dot, VectorConfig{})
 	suite.Require().NoError(err)
 
-	info, err := suite.Database.DescribeCollection(ctx, "test_sparse")
+	info, err := suite.DescribeCollection(ctx, "test_sparse")
 	suite.Require().NoError(err)
 	suite.Zero(info.Dimension)
 	suite.Equal(Dot, info.Distance)
 
 	cutoff := time.Now().UTC().Truncate(time.Millisecond)
-	err = suite.Database.AddVectors(ctx, "test_sparse", []Vector{
+	err = suite.AddVectors(ctx, "test_sparse", []Vector{
 		{Id: "old", Indices: []uint32{1, 100}, Values: []float32{1, 1}, Timestamp: cutoff.Add(-time.Hour)},
 		{Id: "match", Indices: []uint32{1, 100}, Values: []float32{1, 2}, Timestamp: cutoff},
 		{Id: "other", Indices: []uint32{2, 200}, Values: []float32{1, 2}, Timestamp: cutoff},
 	})
 	suite.Require().NoError(err)
 
-	count, err := suite.Database.CountVectors(ctx, "test_sparse")
+	count, err := suite.CountVectors(ctx, "test_sparse")
 	suite.Require().NoError(err)
 	suite.Equal(int64(3), count)
 
-	vectors, err := suite.Database.GetVectors(ctx, "test_sparse", []string{"match", "missing"})
+	vectors, err := suite.GetVectors(ctx, "test_sparse", []string{"match", "missing"})
 	suite.Require().NoError(err)
 	suite.Require().Len(vectors, 1)
 	suite.Equal("match", vectors[0].Id)
@@ -267,7 +267,7 @@ func (suite *vectorsTestSuite) TestSparse() {
 	suite.Equal([]float32{1, 2}, vectors[0].Values)
 	suite.Equal(cutoff, vectors[0].Timestamp)
 
-	results, err := suite.Database.QueryVectors(ctx, "test_sparse", Vector{
+	results, err := suite.QueryVectors(ctx, "test_sparse", Vector{
 		Indices: []uint32{1, 100},
 		Values:  []float32{1, 2},
 	}, nil, 10)
@@ -275,45 +275,45 @@ func (suite *vectorsTestSuite) TestSparse() {
 	suite.Require().Len(results, 2)
 	suite.Equal("match", results[0].Id)
 
-	err = suite.Database.DeleteVectors(ctx, "test_sparse", cutoff)
+	err = suite.DeleteVectors(ctx, "test_sparse", cutoff)
 	suite.Require().NoError(err)
-	count, err = suite.Database.CountVectors(ctx, "test_sparse")
+	count, err = suite.CountVectors(ctx, "test_sparse")
 	suite.Require().NoError(err)
 	suite.Equal(int64(2), count)
 
-	err = suite.Database.DeleteCollection(ctx, "test_sparse")
+	err = suite.DeleteCollection(ctx, "test_sparse")
 	suite.Require().NoError(err)
-	_, err = suite.Database.DescribeCollection(ctx, "test_sparse")
+	_, err = suite.DescribeCollection(ctx, "test_sparse")
 	suite.ErrorIs(err, storage.ErrNotFound)
 }
 
 func (suite *vectorsTestSuite) TestHidden() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test_hidden", defaultVectorSize, Cosine, VectorConfig{})
+	err := suite.AddCollection(ctx, "test_hidden", defaultVectorSize, Cosine, VectorConfig{})
 	suite.Require().NoError(err)
 
 	query := []float32{1, 0, 0, 0}
-	err = suite.Database.AddVectors(ctx, "test_hidden", []Vector{
+	err = suite.AddVectors(ctx, "test_hidden", []Vector{
 		{Id: "visible", Values: []float32{0.9, 0.1, 0, 0}, Categories: []string{"common", "quo'te"}},
 		{Id: "hidden", Values: query, IsHidden: true, Categories: []string{"common", "quo'te"}},
 	})
 	suite.Require().NoError(err)
 
-	count, err := suite.Database.CountVectors(ctx, "test_hidden")
+	count, err := suite.CountVectors(ctx, "test_hidden")
 	suite.Require().NoError(err)
 	suite.Equal(int64(2), count)
 
-	results, err := suite.Database.QueryVectors(ctx, "test_hidden", Vector{Values: query}, nil, 10)
+	results, err := suite.QueryVectors(ctx, "test_hidden", Vector{Values: query}, nil, 10)
 	suite.Require().NoError(err)
 	suite.Require().Len(results, 1)
 	suite.Equal("visible", results[0].Id)
 
-	results, err = suite.Database.QueryVectors(ctx, "test_hidden", Vector{Values: query}, []string{"common"}, 10)
+	results, err = suite.QueryVectors(ctx, "test_hidden", Vector{Values: query}, []string{"common"}, 10)
 	suite.Require().NoError(err)
 	suite.Require().Len(results, 1)
 	suite.Equal("visible", results[0].Id)
 
-	results, err = suite.Database.QueryVectors(ctx, "test_hidden", Vector{Values: query}, []string{"quo'te"}, 10)
+	results, err = suite.QueryVectors(ctx, "test_hidden", Vector{Values: query}, []string{"quo'te"}, 10)
 	suite.Require().NoError(err)
 	suite.Require().Len(results, 1)
 	suite.Equal("visible", results[0].Id)
@@ -321,17 +321,17 @@ func (suite *vectorsTestSuite) TestHidden() {
 
 func (suite *vectorsTestSuite) TestDot() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test_dot", defaultVectorSize, Dot, VectorConfig{})
+	err := suite.AddCollection(ctx, "test_dot", defaultVectorSize, Dot, VectorConfig{})
 	suite.Require().NoError(err)
 
 	query := []float32{1, 0, 0, 0}
-	err = suite.Database.AddVectors(ctx, "test_dot", []Vector{
+	err = suite.AddVectors(ctx, "test_dot", []Vector{
 		{Id: "a", Values: []float32{2, 0, 0, 0}},
 		{Id: "b", Values: []float32{1, 1, 0, 0}},
 	})
 	suite.Require().NoError(err)
 
-	results, err := suite.Database.QueryVectors(ctx, "test_dot", Vector{Values: query}, nil, 2)
+	results, err := suite.QueryVectors(ctx, "test_dot", Vector{Values: query}, nil, 2)
 	suite.Require().NoError(err)
 	suite.Require().Len(results, 2)
 	suite.Equal("a", results[0].Id)
@@ -341,7 +341,7 @@ func (suite *vectorsTestSuite) TestDot() {
 
 func (suite *vectorsTestSuite) TestDeleteVectors() {
 	ctx := suite.T().Context()
-	err := suite.Database.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
+	err := suite.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})
 	suite.NoError(err)
 
 	vectorA := make([]float32, defaultVectorSize)
@@ -351,7 +351,7 @@ func (suite *vectorsTestSuite) TestDeleteVectors() {
 	vectorB[1] = 0.1
 
 	cutoff := time.Now().UTC().Truncate(time.Millisecond)
-	err = suite.Database.AddVectors(ctx, "test", []Vector{
+	err = suite.AddVectors(ctx, "test", []Vector{
 		{
 			Id:         "old",
 			Values:     vectorA,
@@ -367,13 +367,13 @@ func (suite *vectorsTestSuite) TestDeleteVectors() {
 	})
 	suite.NoError(err)
 
-	err = suite.Database.DeleteVectors(ctx, "test", cutoff)
+	err = suite.DeleteVectors(ctx, "test", cutoff)
 	suite.NoError(err)
-	count, err := suite.Database.CountVectors(ctx, "test")
+	count, err := suite.CountVectors(ctx, "test")
 	suite.NoError(err)
 	suite.Equal(int64(1), count)
 
-	results, err := suite.Database.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"common"}, 10)
+	results, err := suite.QueryVectors(ctx, "test", Vector{Values: vectorA}, []string{"common"}, 10)
 	suite.NoError(err)
 	suite.Len(results, 1)
 	suite.Equal("new", results[0].Id)
@@ -383,13 +383,13 @@ func (suite *vectorsTestSuite) testQuantization(quantization QuantizationType, b
 	suite.T().Helper()
 	ctx := suite.T().Context()
 
-	err := suite.Database.AddCollection(ctx, "test_quantization", defaultVectorSize, Cosine, VectorConfig{
+	err := suite.AddCollection(ctx, "test_quantization", defaultVectorSize, Cosine, VectorConfig{
 		Type: quantization,
 		Bits: bits,
 	})
 	suite.Require().NoError(err)
 
-	cfg, err := suite.Database.DescribeCollection(ctx, "test_quantization")
+	cfg, err := suite.DescribeCollection(ctx, "test_quantization")
 	suite.NoError(err)
 	suite.Equal(quantization, cfg.Type)
 	if bits > 0 {
@@ -402,7 +402,7 @@ func (suite *vectorsTestSuite) testQuantization(quantization QuantizationType, b
 	vectorB[0] = 0.9
 	vectorB[1] = 0.1
 
-	err = suite.Database.AddVectors(ctx, "test_quantization", []Vector{
+	err = suite.AddVectors(ctx, "test_quantization", []Vector{
 		{
 			Id:         "a",
 			Values:     vectorA,
@@ -416,10 +416,10 @@ func (suite *vectorsTestSuite) testQuantization(quantization QuantizationType, b
 	})
 	suite.NoError(err)
 
-	results, err := suite.Database.QueryVectors(ctx, "test_quantization", Vector{Values: vectorA}, []string{"common"}, 10)
+	results, err := suite.QueryVectors(ctx, "test_quantization", Vector{Values: vectorA}, []string{"common"}, 10)
 	suite.NoError(err)
 	suite.Len(results, 2)
 
-	err = suite.Database.DeleteCollection(ctx, "test_quantization")
+	err = suite.DeleteCollection(ctx, "test_quantization")
 	suite.NoError(err)
 }

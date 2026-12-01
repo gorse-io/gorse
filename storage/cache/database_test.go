@@ -38,32 +38,32 @@ type baseTestSuite struct {
 }
 
 func (suite *baseTestSuite) TearDownSuite() {
-	err := suite.Database.Close()
+	err := suite.Close()
 	suite.NoError(err)
 }
 
 func (suite *baseTestSuite) SetupTest() {
 	log.SetTestLogger(suite.T())
-	err := suite.Database.Ping()
+	err := suite.Ping()
 	suite.NoError(err)
-	err = suite.Database.Purge()
+	err = suite.Purge()
 	suite.NoError(err)
 }
 
 func (suite *baseTestSuite) TearDownTest() {
-	err := suite.Database.Purge()
+	err := suite.Purge()
 	suite.NoError(err)
 }
 
 func (suite *baseTestSuite) TestInit() {
-	err := suite.Database.Init()
+	err := suite.Init()
 	suite.NoError(err)
 }
 
 func (suite *baseTestSuite) TestMeta() {
 	ctx := suite.T().Context()
 	// Set meta string
-	err := suite.Database.Set(ctx, String(Key("meta", "1"), "2"), String(Key("meta", "1000"), "10"))
+	err := suite.Set(ctx, String(Key("meta", "1"), "2"), String(Key("meta", "1000"), "10"))
 	suite.NoError(err)
 	// Get meta string
 	value, err := suite.Database.Get(ctx, Key("meta", "1")).String()
@@ -73,23 +73,23 @@ func (suite *baseTestSuite) TestMeta() {
 	suite.NoError(err)
 	suite.Equal("10", value)
 	// Delete string
-	err = suite.Database.Delete(ctx, Key("meta", "1"))
+	err = suite.Delete(ctx, Key("meta", "1"))
 	suite.NoError(err)
 	// Get meta not existed
-	ret := suite.Database.Get(ctx, Key("meta", "1"))
+	ret := suite.Get(ctx, Key("meta", "1"))
 	suite.False(ret.Exists())
 	value, err = ret.String()
 	suite.NoError(err)
 	suite.Equal("", value)
 	// Set meta int
-	err = suite.Database.Set(ctx, Integer(Key("meta", "1"), 2))
+	err = suite.Set(ctx, Integer(Key("meta", "1"), 2))
 	suite.NoError(err)
 	// Get meta int
 	valInt, err := suite.Database.Get(ctx, Key("meta", "1")).Integer()
 	suite.NoError(err)
 	suite.Equal(2, valInt)
 	// set meta time
-	err = suite.Database.Set(ctx, Time(Key("meta", "1"), time.Date(1996, 4, 8, 0, 0, 0, 0, time.UTC)))
+	err = suite.Set(ctx, Time(Key("meta", "1"), time.Date(1996, 4, 8, 0, 0, 0, 0, time.UTC)))
 	suite.NoError(err)
 	// get meta time
 	valTime, err := suite.Database.Get(ctx, Key("meta", "1")).Time()
@@ -99,10 +99,10 @@ func (suite *baseTestSuite) TestMeta() {
 	suite.Equal(8, valTime.Day())
 
 	// test set empty
-	err = suite.Database.Set(ctx)
+	err = suite.Set(ctx)
 	suite.NoError(err)
 	// test set duplicate
-	err = suite.Database.Set(ctx, String("100", "1"), String("100", "2"))
+	err = suite.Set(ctx, String("100", "1"), String("100", "2"))
 	suite.NoError(err)
 }
 
@@ -110,42 +110,42 @@ func (suite *baseTestSuite) TestExists() {
 	ctx := suite.T().Context()
 
 	// Test non-existent key
-	ret := suite.Database.Get(ctx, Key("test", "nonexistent"))
+	ret := suite.Get(ctx, Key("test", "nonexistent"))
 	suite.False(ret.Exists())
 	value, err := ret.String()
 	suite.NoError(err)
 	suite.Equal("", value)
 
 	// Set a value
-	err = suite.Database.Set(ctx, String(Key("test", "exists"), "somevalue"))
+	err = suite.Set(ctx, String(Key("test", "exists"), "somevalue"))
 	suite.NoError(err)
 
 	// Test existing key
-	ret = suite.Database.Get(ctx, Key("test", "exists"))
+	ret = suite.Get(ctx, Key("test", "exists"))
 	suite.True(ret.Exists())
 	value, err = ret.String()
 	suite.NoError(err)
 	suite.Equal("somevalue", value)
 
 	// Delete the key
-	err = suite.Database.Delete(ctx, Key("test", "exists"))
+	err = suite.Delete(ctx, Key("test", "exists"))
 	suite.NoError(err)
 
 	// Test deleted key no longer exists
-	ret = suite.Database.Get(ctx, Key("test", "exists"))
+	ret = suite.Get(ctx, Key("test", "exists"))
 	suite.False(ret.Exists())
 
 	// Test with integer values
-	err = suite.Database.Set(ctx, Integer(Key("test", "int"), 42))
+	err = suite.Set(ctx, Integer(Key("test", "int"), 42))
 	suite.NoError(err)
-	ret = suite.Database.Get(ctx, Key("test", "int"))
+	ret = suite.Get(ctx, Key("test", "int"))
 	suite.True(ret.Exists())
 	intVal, err := ret.Integer()
 	suite.NoError(err)
 	suite.Equal(42, intVal)
 
 	// Test non-existent integer - should return 0 with no error
-	ret = suite.Database.Get(ctx, Key("test", "noint"))
+	ret = suite.Get(ctx, Key("test", "noint"))
 	suite.False(ret.Exists())
 	intVal, err = ret.Integer()
 	suite.NoError(err)
@@ -154,11 +154,11 @@ func (suite *baseTestSuite) TestExists() {
 
 func (suite *baseTestSuite) TestScan() {
 	ctx := suite.T().Context()
-	err := suite.Database.Set(ctx, String("1", "1"))
+	err := suite.Set(ctx, String("1", "1"))
 	suite.NoError(err)
 
 	var keys []string
-	err = suite.Database.Scan(func(s string) error {
+	err = suite.Scan(func(s string) error {
 		keys = append(keys, s)
 		return nil
 	})
@@ -169,21 +169,21 @@ func (suite *baseTestSuite) TestScan() {
 func (suite *baseTestSuite) TestPurge() {
 	ctx := suite.T().Context()
 	// insert data
-	err := suite.Database.Set(ctx, String("key", "value"))
+	err := suite.Set(ctx, String("key", "value"))
 	suite.NoError(err)
-	ret := suite.Database.Get(ctx, "key")
+	ret := suite.Get(ctx, "key")
 	suite.NoError(ret.err)
 	suite.Equal("value", ret.value)
 	suite.True(ret.Exists())
 
 	// purge data
-	err = suite.Database.Purge()
+	err = suite.Purge()
 	suite.NoError(err)
-	ret = suite.Database.Get(ctx, "key")
+	ret = suite.Get(ctx, "key")
 	suite.False(ret.Exists())
 
 	// purge empty dataset
-	err = suite.Database.Purge()
+	err = suite.Purge()
 	suite.NoError(err)
 }
 
@@ -512,17 +512,17 @@ func (suite *baseTestSuite) TestTimestampPrecision() {
 	ctx := suite.T().Context()
 	timestamp := time.Date(2023, 1, 1, 0, 0, 0, 500, time.UTC)
 	// add scores
-	err := suite.Database.AddScores(ctx, "a", "s", []Score{
+	err := suite.AddScores(ctx, "a", "s", []Score{
 		{Id: "1", Score: 1, Categories: []string{""}, Timestamp: timestamp},
 	})
 	suite.NoError(err)
 	// remove by timestamp
-	err = suite.Database.DeleteScores(ctx, []string{"a"}, ScoreCondition{
+	err = suite.DeleteScores(ctx, []string{"a"}, ScoreCondition{
 		Subset: new("s"),
 		Before: new(timestamp)})
 	suite.NoError(err)
 	// search scores
-	documents, err := suite.Database.SearchScores(ctx, "a", "s", nil, 0, -1)
+	documents, err := suite.SearchScores(ctx, "a", "s", nil, 0, -1)
 	suite.NoError(err)
 	suite.NotEmpty(documents)
 }

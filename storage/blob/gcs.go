@@ -39,7 +39,8 @@ func NewGCS(cfg config.GCSConfig, bucket string, prefix string) (*GCS, error) {
 		opts = append(opts, option.WithoutAuthentication())
 	}
 	if cfg.CredentialsFile != "" {
-		opts = append(opts, option.WithCredentialsFile(cfg.CredentialsFile))
+		// credentials_file is operator-controlled and has no configured credential type.
+		opts = append(opts, option.WithCredentialsFile(cfg.CredentialsFile)) //nolint:staticcheck // SA1019: Preserve all previously accepted credential types.
 	}
 	client, err := storage.NewClient(context.Background(), opts...)
 	if err != nil {

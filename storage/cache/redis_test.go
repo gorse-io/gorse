@@ -60,7 +60,7 @@ func (suite *RedisTestSuite) SetupSuite() {
 		suite.NoError(err)
 	}
 	// create schema
-	err = suite.Database.Init()
+	err = suite.Init()
 	suite.NoError(err)
 }
 

@@ -417,7 +417,7 @@ func (suite *SIMDTestSuite) TestFromFloat32() {
 	expected := make([]uint16, len(a))
 	fromFloat32(a, expected)
 	actual := make([]uint16, len(a))
-	suite.Feature.fromFloat32(a, actual)
+	suite.fromFloat32(a, actual)
 	suite.Equal(expected, actual)
 }
 
@@ -426,7 +426,7 @@ func (suite *SIMDTestSuite) TestToFloat32() {
 	expected := make([]float32, len(a))
 	toFloat32(a, expected)
 	actual := make([]float32, len(a))
-	suite.Feature.toFloat32(a, actual)
+	suite.toFloat32(a, actual)
 	suite.Equal(expected, actual)
 }
 
