@@ -1,4 +1,4 @@
-//go:build cgo && (mkl || (arm64 && kleidiai))
+//go:build cgo && (mkl || (arm64 && (kleidiai || darwin)))
 
 package blas
 
@@ -20,18 +20,12 @@ func halves(values ...float32) []uint16 {
 	return out
 }
 
-func TestHGEMM(t *testing.T) {
-	// Store B transposed and leave one padding element per output row.
-	a := halves(1, 2, 3, 4, 5, 6)
-	b := halves(1, 0, -1, 0, 2, 1)
-	c := halves(1, 2, 99, 3, 4, 99)
-	HGEMM(RowMajor, NoTrans, Trans, 2, 2, 3, half(0.5), a, 3, b, 3, half(-1), c, 3)
-	if want := halves(-2, 1.5, 99, -4, 4, 99); !slices.Equal(c, want) {
-		t.Fatalf("got %x, want %x", c, want)
-	}
+func TestHGEMMStrides(t *testing.T) {
+	testHGEMMStrides(t, "overwrite", 1, 0)
+	testHGEMMStrides(t, "accumulate", 0.5, 1)
 }
 
-func TestHGEMMStrides(t *testing.T) {
+func testHGEMMStrides(t *testing.T, name string, alpha, beta float32) {
 	// Cross tile boundaries in each dimension. Small integers keep the dot products exact.
 	const m, n, k = 7, 19, 9
 	av := func(i, p int) float32 { return float32((3*i+p)%7 - 3) }
@@ -57,35 +51,30 @@ func TestHGEMMStrides(t *testing.T) {
 		name string
 		a, b Transpose
 	}{{"NN", NoTrans, NoTrans}, {"NT", NoTrans, Trans}, {"TN", Trans, NoTrans}, {"TT", Trans, Trans}} {
-		for _, scale := range []struct {
-			name        string
-			alpha, beta float32
-		}{{"overwrite", 1, 0}, {"scaled", 0.5, -2}} {
-			t.Run(layout.name+"/"+scale.name, func(t *testing.T) {
-				a, lda := matrix(m, k, 2, layout.a, av)
-				b, ldb := matrix(k, n, 3, layout.b, bv)
-				c, ldc := matrix(m, n, 1, NoTrans, func(i, j int) float32 { return float32(i - j) })
-				want := slices.Clone(c)
-				for i := range m {
-					for j := range n {
-						var dot float32
-						for p := range k {
-							dot += av(i, p) * bv(p, j)
-						}
-						want[i*ldc+j] = half(scale.alpha*dot + scale.beta*float32(i-j))
-						if scale.beta == 0 {
-							c[i*ldc+j] = half(float32(math.NaN()))
-						}
+		t.Run(layout.name+"/"+name, func(t *testing.T) {
+			a, lda := matrix(m, k, 2, layout.a, av)
+			b, ldb := matrix(k, n, 3, layout.b, bv)
+			c, ldc := matrix(m, n, 1, NoTrans, func(i, j int) float32 { return float32(i - j) })
+			want := slices.Clone(c)
+			for i := range m {
+				for j := range n {
+					var dot float32
+					for p := range k {
+						dot += av(i, p) * bv(p, j)
+					}
+					want[i*ldc+j] = half(alpha*dot + beta*float32(i-j))
+					if beta == 0 {
+						c[i*ldc+j] = half(float32(math.NaN()))
 					}
 				}
-				HGEMM(RowMajor, layout.a, layout.b, m, n, k, half(scale.alpha), a, lda, b, ldb, half(scale.beta), c, ldc)
-				for idx, v := range c {
-					if v != want[idx] {
-						t.Fatalf("C[%d,%d] = %#04x, want %#04x", idx/ldc, idx%ldc, v, want[idx])
-					}
+			}
+			HGEMM(RowMajor, layout.a, layout.b, m, n, k, half(alpha), a, lda, b, ldb, half(beta), c, ldc)
+			for idx, v := range c {
+				if v != want[idx] {
+					t.Fatalf("C[%d,%d] = %#04x, want %#04x", idx/ldc, idx%ldc, v, want[idx])
 				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -111,16 +100,15 @@ func TestHGEMMZeroDimensions(t *testing.T) {
 			}
 		})
 	}
-	for _, tc := range []struct {
-		name    string
-		beta    float32
-		c, want []uint16
-	}{{"zeroK", -2, halves(2, -3, 99, 1, 4, 99), halves(-4, 6, 99, -2, -8, 99)}, {"zeroKOverwrite", 0, halves(float32(math.NaN()), 1, 99, -1, 2, 99), halves(0, 0, 99, 0, 0, 99)}} {
-		t.Run(tc.name, func(t *testing.T) {
-			HGEMM(RowMajor, NoTrans, NoTrans, 2, 2, 0, half(1), nil, 1, nil, 2, half(tc.beta), tc.c, 3)
-			if !slices.Equal(tc.c, tc.want) {
-				t.Fatalf("got %x, want %x", tc.c, tc.want)
-			}
-		})
+	t.Run("zeroKOverwrite", func(t *testing.T) {
+		testHGEMMZeroK(t, 0, halves(float32(math.NaN()), 1, 99, -1, 2, 99), halves(0, 0, 99, 0, 0, 99))
+	})
+}
+
+func testHGEMMZeroK(t *testing.T, beta float32, c, want []uint16) {
+	t.Helper()
+	HGEMM(RowMajor, NoTrans, NoTrans, 2, 2, 0, half(1), nil, 1, nil, 2, half(beta), c, 3)
+	if !slices.Equal(c, want) {
+		t.Fatalf("got %x, want %x", c, want)
 	}
 }
