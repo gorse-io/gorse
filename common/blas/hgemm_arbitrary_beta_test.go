@@ -1,4 +1,4 @@
-//go:build cgo && (mkl || (arm64 && kleidiai))
+//go:build cgo && (mkl || (arm64 && armpl))
 
 package blas
 

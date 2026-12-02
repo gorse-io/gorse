@@ -1,4 +1,4 @@
-//go:build cgo && !kleidiai && !mkl
+//go:build cgo && !armpl && !mkl
 
 // Copyright 2026 gorse Project Authors
 // SPDX-License-Identifier: Apache-2.0
