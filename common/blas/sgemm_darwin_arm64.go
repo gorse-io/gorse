@@ -1,4 +1,4 @@
-//go:build cgo && !mkl && !openblas
+//go:build cgo && !openblas
 
 // Copyright 2025 gorse Project Authors
 //
