@@ -472,10 +472,10 @@ func (db *Xvec) QueryVectors(ctx context.Context, name string, q Vector, categor
 		if value, found := document.Field(xvecVectorField); found {
 			switch vector := value.(type) {
 			case xvec.VectorFP16:
-				result.Vector.Values = float32Vector(vector)
+				result.Values = float32Vector(vector)
 			case xvec.SparseVectorFP32:
-				result.Vector.Indices = vector.Indices
-				result.Vector.Values = vector.Values
+				result.Indices = vector.Indices
+				result.Values = vector.Values
 			}
 		}
 		results = append(results, result)

@@ -15,11 +15,18 @@
 package worker
 
 import (
+	"context"
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gorse-io/gorse/common/floats"
 	"github.com/gorse-io/gorse/common/log"
+	"github.com/gorse-io/gorse/common/monitor"
+	"github.com/gorse-io/gorse/config"
+	"github.com/gorse-io/gorse/model/ctr"
+	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
@@ -148,4 +155,140 @@ func TestCompressLabelsEmbeddings(t *testing.T) {
 	strOutput := compressLabelsEmbeddings(pool, strSlice)
 	assert.IsType(t, []any{}, strOutput)
 	assert.Equal(t, strSlice, strOutput)
+}
+
+type sleepFactorizationMachine struct {
+	mockFactorizationMachine
+}
+
+func (m sleepFactorizationMachine) Predict(userID, itemID string, userFeatures, itemFeatures []ctr.Label) float32 {
+	time.Sleep(time.Second)
+	return m.mockFactorizationMachine.Predict(userID, itemID, userFeatures, itemFeatures)
+}
+
+type ProgressTestSuite struct {
+	suite.Suite
+	pipeline    *Pipeline
+	dataClient  data.Database
+	cacheClient cache.Database
+}
+
+func (s *ProgressTestSuite) SetupTest() {
+	t := s.T()
+	log.SetTestLogger(t)
+	dir := t.TempDir()
+	var err error
+	s.dataClient, err = data.Open(fmt.Sprintf("sqlite://%s/data.db", dir), "")
+	s.Require().NoError(err)
+	s.Require().NoError(s.dataClient.Init())
+
+	s.cacheClient, err = cache.Open(fmt.Sprintf("sqlite://%s/cache.db", dir), "")
+	s.Require().NoError(err)
+	s.Require().NoError(s.cacheClient.Init())
+
+	cfg := config.GetDefaultConfig()
+	cfg.Recommend.Ranker.Type = "fm"
+	cfg.Recommend.Ranker.Recommenders = []string{"latest"}
+	s.pipeline = &Pipeline{
+		Config:                 cfg,
+		DataClient:             s.dataClient,
+		CacheClient:            s.cacheClient,
+		Tracer:                 monitor.NewTracer(t.Name()),
+		Jobs:                   1,
+		dontskipColdStartUsers: true,
+		ClickThroughRateModel:  &sleepFactorizationMachine{},
+	}
+}
+
+func (s *ProgressTestSuite) SetupSubTest() {
+	log.SetTestLogger(s.T())
+	s.pipeline.Tracer = monitor.NewTracer(s.T().Name())
+}
+
+func (s *ProgressTestSuite) TearDownTest() {
+	s.NoError(s.cacheClient.Close())
+	s.NoError(s.dataClient.Close())
+}
+
+func (s *ProgressTestSuite) TestFinished() {
+	for _, count := range []int{0, 1, 1001} {
+		s.Run(fmt.Sprint(count), func() {
+			previousCount, finalReports := 0, 0
+			s.pipeline.Recommend(s.T().Context(), make([]data.User, count), func(completed, throughput int) {
+				s.Equal(completed-previousCount, throughput)
+				previousCount = completed
+				progress := s.pipeline.Tracer.List()
+				if s.Len(progress, 1) && progress[0].Status == monitor.StatusComplete {
+					finalReports++
+					s.Equal(count, completed)
+					s.Equal(count, progress[0].Count)
+					s.NotZero(progress[0].FinishTime)
+				}
+			})
+			s.Equal(1, finalReports)
+		})
+	}
+}
+
+func (s *ProgressTestSuite) TestTick() {
+	s.Require().NoError(s.dataClient.BatchInsertItems(s.T().Context(), []data.Item{
+		{ItemId: "1"}, {ItemId: "2"}, {ItemId: "3"},
+		{ItemId: "4"}, {ItemId: "5"}, {ItemId: "6"},
+	}))
+	var completedCounts, throughputs []int
+	var statuses []monitor.Status
+	synctest.Test(s.T(), func(t *testing.T) {
+		s.pipeline.Recommend(t.Context(), []data.User{{UserId: "first"}, {UserId: "second"}}, func(completed, throughput int) {
+			completedCounts = append(completedCounts, completed)
+			throughputs = append(throughputs, throughput)
+			statuses = append(statuses, s.pipeline.Tracer.List()[0].Status)
+		})
+	})
+	s.Equal([]int{1, 2}, completedCounts)
+	s.Equal([]int{1, 1}, throughputs)
+	s.Equal([]monitor.Status{monitor.StatusRunning, monitor.StatusComplete}, statuses)
+}
+
+func (s *ProgressTestSuite) TestCancel() {
+	s.Require().NoError(s.dataClient.BatchInsertItems(s.T().Context(), []data.Item{{ItemId: "1"}}))
+	users := []data.User{{UserId: "first"}, {UserId: "second"}, {UserId: "third"}}
+	var completedCounts, throughputs []int
+	synctest.Test(s.T(), func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// Cancel during the second prediction while the third user is still queued.
+		time.AfterFunc(1500*time.Millisecond, cancel)
+		s.pipeline.Recommend(ctx, users, func(completed, throughput int) {
+			completedCounts = append(completedCounts, completed)
+			throughputs = append(throughputs, throughput)
+		})
+		s.ErrorIs(ctx.Err(), context.Canceled)
+	})
+	s.Equal([]int{2}, completedCounts)
+	s.Equal([]int{2}, throughputs)
+	s.Equal(monitor.StatusComplete, s.pipeline.Tracer.List()[0].Status)
+}
+
+func (s *ProgressTestSuite) TestAlreadyCanceled() {
+	ctx, cancel := context.WithCancel(s.T().Context())
+	cancel()
+	calls := 0
+	s.pipeline.Recommend(ctx, []data.User{{UserId: "user"}}, func(completed, throughput int) {
+		calls++
+		s.Zero(completed)
+		s.Zero(throughput)
+	})
+	s.Equal(1, calls)
+}
+
+func (s *ProgressTestSuite) TestNilCallback() {
+	s.pipeline.Recommend(s.T().Context(), []data.User{{UserId: "user"}}, nil)
+	progress := s.pipeline.Tracer.List()
+	s.Require().Len(progress, 1)
+	s.Equal(monitor.StatusComplete, progress[0].Status)
+	s.Equal(1, progress[0].Count)
+}
+
+func TestProgress(t *testing.T) {
+	suite.Run(t, new(ProgressTestSuite))
 }

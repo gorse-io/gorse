@@ -125,7 +125,7 @@ func (s *Server) Serve() {
 	} else {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
-	s.conn, err = grpc.Dial(net.JoinHostPort(s.masterHost, strconv.Itoa(s.masterPort)), opts...)
+	s.conn, err = grpc.NewClient("passthrough:///"+net.JoinHostPort(s.masterHost, strconv.Itoa(s.masterPort)), opts...)
 	if err != nil {
 		log.Logger().Fatal("failed to connect master", zap.Error(err))
 	}

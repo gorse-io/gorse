@@ -17,10 +17,10 @@ package heap
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 
-	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"modernc.org/sortutil"
 )
@@ -52,7 +52,7 @@ func TestPriorityQueue(t *testing.T) {
 
 	// test reverse
 	r := cp.Reverse()
-	lo.Reverse(elements)
+	slices.Reverse(elements)
 	for _, e := range elements {
 		value, weight := r.Pop()
 		assert.Equal(t, e, value)

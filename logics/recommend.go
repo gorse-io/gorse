@@ -260,7 +260,7 @@ func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
 		scores := make(map[string]float64)
 		categories := make(map[string][]string)
 		for _, feedback := range userFeedback {
-			neighbors, err := QueryItemToItem(ctx, r.vectorClient, *itemToItemConfig, feedback.ItemId, r.categories, r.config.CacheSize)
+			neighbors, err := QueryItemToItem(ctx, r.dataClient, r.vectorClient, *itemToItemConfig, feedback.ItemId, r.categories, r.config.CacheSize)
 			if err != nil {
 				return nil, "", errors.WithStack(err)
 			}
@@ -290,7 +290,7 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 		}
 		scores := make(map[string]float64)
 		// load similar users
-		similarUsers, err := QueryUserToUser(ctx, r.vectorClient, *userToUserConfig, r.userId, r.config.CacheSize)
+		similarUsers, err := QueryUserToUser(ctx, r.dataClient, r.vectorClient, *userToUserConfig, r.userId, r.config.CacheSize)
 		if err != nil {
 			return nil, "", errors.WithStack(err)
 		}

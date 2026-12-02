@@ -22,6 +22,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 type ProxyTestSuite struct {
@@ -50,7 +51,7 @@ func (suite *ProxyTestSuite) SetupSuite() {
 		suite.NoError(err)
 	}()
 	// create proxy client
-	suite.clientConn, err = grpc.Dial(lis.Addr().String(), grpc.WithInsecure())
+	suite.clientConn, err = grpc.NewClient("passthrough:///"+lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	suite.NoError(err)
 	suite.Database = NewProxyClient(suite.clientConn)
 }
