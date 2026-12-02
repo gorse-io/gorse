@@ -17,6 +17,7 @@ jobs:
 
       - name: Setup environment variables
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           "GORSE_VERSION=$(git describe --tags (git rev-parse HEAD))" >> $env:GITHUB_ENV
           "GORSE_GIT_COMMIT=$(git rev-parse HEAD)" >> $env:GITHUB_ENV
           "GORSE_BUILD_TIME=$(Get-Date -Format o)" >> $env:GITHUB_ENV
@@ -29,6 +30,7 @@ jobs:
 
       - name: Build docker image
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           foreach ($image in "gorse-master", "gorse-server", "gorse-worker", "gorse-in-one") {
             docker build -f cmd/$image/Dockerfile.windows `
               --build-arg "VERSION=$env:GORSE_VERSION" `
