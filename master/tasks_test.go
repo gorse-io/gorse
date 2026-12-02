@@ -204,11 +204,11 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	// similar items (common users)
 	s.Config.Recommend.ItemToItem = []config.ItemToItemConfig{{Name: "users", Type: "users"}}
 	s.NoError(s.updateItemToItem(s.T().Context(), dataSet))
-	similar, err := logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
+	similar, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
 	// similar items in category (common users)
-	similar, err = logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", []string{"*"}, s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", []string{"*"}, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"7", "5", "1"}, cache.ConvertDocumentsToValues(similar))
 
@@ -217,11 +217,11 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	s.NoError(err)
 	s.Config.Recommend.ItemToItem = []config.ItemToItemConfig{{Name: "tags", Type: "tags", Column: "item.Labels"}}
 	s.NoError(s.updateItemToItem(s.T().Context(), dataSet))
-	similar, err = logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", nil, s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
 	// similar items in category (common labels)
-	similar, err = logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", []string{"*"}, s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", []string{"*"}, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"0", "2", "6"}, cache.ConvertDocumentsToValues(similar))
 
@@ -232,10 +232,10 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	s.NoError(err)
 	s.Config.Recommend.ItemToItem = []config.ItemToItemConfig{{Name: "auto", Type: "auto"}}
 	s.NoError(s.updateItemToItem(s.T().Context(), dataSet))
-	similar, err = logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", nil, s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
-	similar, err = logics.QueryItemToItem(ctx, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
 }
@@ -519,7 +519,7 @@ func (s *MasterTestSuite) TestUserToUser() {
 	stale, err := s.VectorClient.GetVectors(ctx, collection, []string{"stale"})
 	s.NoError(err)
 	s.Empty(stale)
-	similar, err := logics.QueryUserToUser(ctx, s.VectorClient, s.Config.Recommend.UserToUser[0], "9", s.Config.Recommend.CacheSize)
+	similar, err := logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "9", s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
 
@@ -528,7 +528,7 @@ func (s *MasterTestSuite) TestUserToUser() {
 	s.NoError(err)
 	s.Config.Recommend.UserToUser = []config.UserToUserConfig{{Name: "tags", Type: "tags", Column: "user.Labels"}}
 	s.NoError(s.updateUserToUser(s.T().Context(), dataSet))
-	similar, err = logics.QueryUserToUser(ctx, s.VectorClient, s.Config.Recommend.UserToUser[0], "8", s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "8", s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
 
@@ -539,10 +539,10 @@ func (s *MasterTestSuite) TestUserToUser() {
 	s.NoError(err)
 	s.Config.Recommend.UserToUser = []config.UserToUserConfig{{Name: "auto", Type: "auto"}}
 	s.NoError(s.updateUserToUser(s.T().Context(), dataSet))
-	similar, err = logics.QueryUserToUser(ctx, s.VectorClient, s.Config.Recommend.UserToUser[0], "8", s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "8", s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
-	similar, err = logics.QueryUserToUser(ctx, s.VectorClient, s.Config.Recommend.UserToUser[0], "9", s.Config.Recommend.CacheSize)
+	similar, err = logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "9", s.Config.Recommend.CacheSize)
 	s.NoError(err)
 	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
 }

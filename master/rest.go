@@ -1147,7 +1147,7 @@ func (m *Master) getItemToItem(request *restful.Request, response *restful.Respo
 	}
 	ctx := request.Request.Context()
 	categories := request.QueryParameters("category")
-	scores, err := logics.QueryItemToItem(ctx, m.VectorClient, *itemToItemConfig, itemId, nil, max(offset+n, m.Config.Recommend.CacheSize))
+	scores, err := logics.QueryItemToItem(ctx, m.DataClient, m.VectorClient, *itemToItemConfig, itemId, nil, max(offset+n, m.Config.Recommend.CacheSize))
 	if err != nil {
 		server.InternalServerError(response, err)
 		return
@@ -1195,7 +1195,7 @@ func (m *Master) getUserToUser(request *restful.Request, response *restful.Respo
 		server.BadRequest(response, err)
 		return
 	}
-	scores, err := logics.QueryUserToUser(request.Request.Context(), m.VectorClient, *userToUserConfig, userId, offset+n)
+	scores, err := logics.QueryUserToUser(request.Request.Context(), m.DataClient, m.VectorClient, *userToUserConfig, userId, offset+n)
 	if err != nil {
 		server.InternalServerError(response, err)
 		return

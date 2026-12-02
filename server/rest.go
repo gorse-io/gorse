@@ -854,7 +854,7 @@ func (s *RestServer) SearchItemToItem(itemToItemConfig config.ItemToItemConfig, 
 		}
 	}
 	queryN := max(offset+n+readItems.Cardinality(), s.Config.Recommend.CacheSize)
-	results, err := logics.QueryItemToItem(ctx, s.VectorClient, itemToItemConfig, itemId, nil, queryN)
+	results, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, itemId, nil, queryN)
 	if err != nil {
 		InternalServerError(response, err)
 		return
@@ -900,7 +900,7 @@ func (s *RestServer) SearchUserToUser(userToUserConfig config.UserToUserConfig, 
 		BadRequest(response, err)
 		return
 	}
-	results, err := logics.QueryUserToUser(request.Request.Context(), s.VectorClient, userToUserConfig, userId, offset+n)
+	results, err := logics.QueryUserToUser(request.Request.Context(), s.DataClient, s.VectorClient, userToUserConfig, userId, offset+n)
 	if err != nil {
 		InternalServerError(response, err)
 		return
@@ -1124,7 +1124,7 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 	usedFeedbackCount := 0
 	for _, feedback := range userFeedback {
 		// load similar items
-		similarItems, err := logics.QueryItemToItem(ctx, s.VectorClient, itemToItemConfig, feedback.ItemId, nil, s.Config.Recommend.CacheSize)
+		similarItems, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, feedback.ItemId, nil, s.Config.Recommend.CacheSize)
 		if err != nil {
 			BadRequest(response, err)
 			return
