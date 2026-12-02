@@ -60,7 +60,7 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
-		columnFunc, err := compileItemEmbeddingColumn(itemToItemConfig.Column)
+		columnFunc, err := expr.Compile(itemToItemConfig.Column, expr.Env(map[string]any{"item": data.Item{}}))
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
@@ -151,12 +151,8 @@ type embeddingItemToItem struct {
 	columnFunc *vm.Program
 }
 
-func compileItemEmbeddingColumn(column string) (*vm.Program, error) {
-	return expr.Compile(column, expr.Env(map[string]any{"item": data.Item{}}))
-}
-
 func newEmbeddingItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (*embeddingItemToItem, error) {
-	columnFunc, err := compileItemEmbeddingColumn(cfg.Column)
+	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"item": data.Item{}}))
 	if err != nil {
 		return nil, err
 	}

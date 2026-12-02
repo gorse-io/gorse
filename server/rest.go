@@ -900,7 +900,7 @@ func (s *RestServer) SearchUserToUser(userToUserConfig config.UserToUserConfig, 
 		BadRequest(response, err)
 		return
 	}
-	results, err := logics.QueryUserToUser(request.Request.Context(), s.VectorClient, userToUserConfig, userId, offset+n)
+	results, err := logics.QueryUserToUser(request.Request.Context(), s.DataClient, s.VectorClient, userToUserConfig, userId, offset+n)
 	if err != nil {
 		InternalServerError(response, err)
 		return

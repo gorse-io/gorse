@@ -290,7 +290,7 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 		}
 		scores := make(map[string]float64)
 		// load similar users
-		similarUsers, err := QueryUserToUser(ctx, r.vectorClient, *userToUserConfig, r.userId, r.config.CacheSize)
+		similarUsers, err := QueryUserToUser(ctx, r.dataClient, r.vectorClient, *userToUserConfig, r.userId, r.config.CacheSize)
 		if err != nil {
 			return nil, "", errors.WithStack(err)
 		}

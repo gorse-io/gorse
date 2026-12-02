@@ -26,6 +26,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
+	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -48,16 +49,36 @@ type UserToUser interface {
 	Clean() error
 }
 
-func QueryUserToUser(ctx context.Context, vectorClient vectors.Database, userToUserConfig config.UserToUserConfig, userId string, n int) ([]cache.Score, error) {
+func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, userToUserConfig config.UserToUserConfig, userId string, n int) ([]cache.Score, error) {
 	collection := vectors.UserToUserCollection(userToUserConfig.Name)
-	queries, err := vectorClient.GetVectors(ctx, collection, []string{userId})
-	if err != nil {
-		return nil, errors.WithStack(err)
+	var query vectors.Vector
+	if userToUserConfig.Type == "embedding" {
+		user, err := dataClient.GetUser(ctx, userId)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		columnFunc, err := expr.Compile(userToUserConfig.Column, expr.Env(map[string]any{"user": data.User{}}))
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		query.HValues = extractUserEmbedding(&user, columnFunc)
+		if len(query.HValues) == 0 {
+			return nil, nil
+		}
+	} else {
+		queries, err := vectorClient.GetVectors(ctx, collection, []string{userId})
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if len(queries) == 0 {
+			return nil, nil
+		}
+		query = queries[0]
 	}
-	if len(queries) == 0 {
-		return nil, nil
-	}
-	neighbors, err := vectorClient.QueryVectors(ctx, collection, queries[0], nil, n+1)
+	neighbors, err := vectorClient.QueryVectors(ctx, collection, query, nil, n+1)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -141,7 +162,15 @@ func newEmbeddingUserToUser(cfg config.UserToUserConfig, scanTime time.Time, opt
 }
 
 func (e *embeddingUserToUser) Add(user *data.User, _ []int32) error {
-	result, err := expr.Run(e.columnFunc, map[string]any{"user": user})
+	embedding := extractUserEmbedding(user, e.columnFunc)
+	if len(embedding) == 0 {
+		return nil
+	}
+	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: embedding, Timestamp: user.UpdateAt})
+}
+
+func extractUserEmbedding(user *data.User, columnFunc *vm.Program) []uint16 {
+	result, err := expr.Run(columnFunc, map[string]any{"user": user})
 	if err != nil {
 		log.Logger().Error("failed to evaluate column expression", zap.Error(err))
 		return nil
@@ -151,7 +180,7 @@ func (e *embeddingUserToUser) Add(user *data.User, _ []int32) error {
 		log.Logger().Error("invalid embedding column type", zap.Any("column", result))
 		return nil
 	}
-	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: value, Timestamp: user.UpdateAt})
+	return value
 }
 
 type tagsUserToUser struct {

@@ -356,11 +356,14 @@ func (suite *RecommenderTestSuite) TestUserToUser() {
 	err = suite.dataClient.BatchInsertFeedback(suite.T().Context(), feedback, true, true, false)
 	suite.NoError(err)
 
-	userToUserConfig := config.UserToUserConfig{Name: "test", Type: "embedding"}
+	suite.Require().NoError(suite.dataClient.BatchInsertUsers(suite.T().Context(), []data.User{
+		{UserId: "user_1", Labels: map[string]any{"embedding": []float32{0, 0}}},
+	}))
+	userToUserConfig := config.UserToUserConfig{Name: "test", Type: "embedding", Column: "user.Labels.embedding"}
 	err = suite.vectorClient.AddCollection(suite.T().Context(), vectors.UserToUserCollection("test"), 2, vectors.Euclidean, vectors.VectorConfig{})
 	suite.NoError(err)
 	err = suite.vectorClient.AddVectors(suite.T().Context(), vectors.UserToUserCollection("test"), []vectors.Vector{
-		{Id: "user_1", Values: []float32{0, 0}},
+		{Id: "user_1", Values: []float32{10, 0}},
 		{Id: "user_2", Values: []float32{1, 0}},
 	})
 	suite.NoError(err)

@@ -1195,7 +1195,7 @@ func (m *Master) getUserToUser(request *restful.Request, response *restful.Respo
 		server.BadRequest(response, err)
 		return
 	}
-	scores, err := logics.QueryUserToUser(request.Request.Context(), m.VectorClient, *userToUserConfig, userId, offset+n)
+	scores, err := logics.QueryUserToUser(request.Request.Context(), m.DataClient, m.VectorClient, *userToUserConfig, userId, offset+n)
 	if err != nil {
 		server.InternalServerError(response, err)
 		return

@@ -46,8 +46,16 @@ func (suite *UserToUserTestSuite) TearDownTest() {
 }
 
 func (suite *UserToUserTestSuite) TestEmbedding() {
+	ctx := suite.T().Context()
+	dataClient, err := data.Open(fmt.Sprintf("sqlite://%s/data.db", suite.T().TempDir()), "")
+	suite.Require().NoError(err)
+	suite.T().Cleanup(func() { suite.NoError(dataClient.Close()) })
+	suite.Require().NoError(dataClient.Init())
+	suite.Require().NoError(dataClient.BatchInsertUsers(ctx, []data.User{
+		{UserId: "source", Labels: map[string]any{"description": []float32{0, 0, 0}}},
+	}))
 	timestamp := time.Now()
-	opts := &UserToUserOptions{Context: suite.T().Context(), VectorClient: suite.vectorClient}
+	opts := &UserToUserOptions{Context: ctx, VectorClient: suite.vectorClient}
 	cfg := config.UserToUserConfig{Name: "embedding", Type: "embedding", Column: "user.Labels.description"}
 	user2user, err := newEmbeddingUserToUser(cfg, timestamp, opts)
 	suite.NoError(err)
@@ -62,11 +70,11 @@ func (suite *UserToUserTestSuite) TestEmbedding() {
 	}
 
 	suite.NoError(user2user.Clean())
-	scores, err := QueryUserToUser(suite.T().Context(), opts.VectorClient, cfg, "0", 10)
-	suite.NoError(err)
-	suite.Len(scores, 10)
-	for i := 1; i <= 10; i++ {
-		suite.Equal(strconv.Itoa(i), scores[i-1].Id)
+	scores, err := QueryUserToUser(ctx, dataClient, opts.VectorClient, cfg, "source", 10)
+	suite.Require().NoError(err)
+	suite.Require().Len(scores, 10)
+	for i, score := range scores {
+		suite.Equal(strconv.Itoa(i), score.Id)
 	}
 }
 
@@ -118,7 +126,7 @@ func (suite *UserToUserTestSuite) TestTags() {
 	}
 
 	suite.NoError(user2user.Clean())
-	scores, err := QueryUserToUser(suite.T().Context(), opts.VectorClient, cfg, "0", 10)
+	scores, err := QueryUserToUser(suite.T().Context(), nil, opts.VectorClient, cfg, "0", 10)
 	suite.NoError(err)
 	suite.Len(scores, 10)
 	for i := 1; i <= 10; i++ {
@@ -146,7 +154,7 @@ func (suite *UserToUserTestSuite) TestItems() {
 	}
 
 	suite.NoError(user2user.Clean())
-	scores, err := QueryUserToUser(suite.T().Context(), opts.VectorClient, cfg, "0", 10)
+	scores, err := QueryUserToUser(suite.T().Context(), nil, opts.VectorClient, cfg, "0", 10)
 	suite.NoError(err)
 	suite.Len(scores, 10)
 	for i := 1; i <= 10; i++ {
@@ -183,10 +191,10 @@ func (suite *UserToUserTestSuite) TestAuto() {
 	}
 
 	suite.NoError(user2user.Clean())
-	scores0, err := QueryUserToUser(suite.T().Context(), opts.VectorClient, cfg, "0", 10)
+	scores0, err := QueryUserToUser(suite.T().Context(), nil, opts.VectorClient, cfg, "0", 10)
 	suite.NoError(err)
 	suite.Len(scores0, 10)
-	scores1, err := QueryUserToUser(suite.T().Context(), opts.VectorClient, cfg, "1", 10)
+	scores1, err := QueryUserToUser(suite.T().Context(), nil, opts.VectorClient, cfg, "1", 10)
 	suite.NoError(err)
 	suite.Len(scores1, 10)
 }
