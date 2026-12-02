@@ -197,7 +197,7 @@ func RefreshItemEmbeddings(ctx context.Context, db vectors.Database, cfg config.
 	} else if err != nil {
 		return err
 	}
-	if info != nil && (info.Distance != vectors.Euclidean || !info.VectorConfig.Matches(vc) || info.Dimension == 0) {
+	if info != nil && (info.Distance != vectors.Euclidean || !info.Matches(vc) || info.Dimension == 0) {
 		return errors.Errorf("collection %s requires full rebuild", collection)
 	}
 	var upserts []vectors.Vector

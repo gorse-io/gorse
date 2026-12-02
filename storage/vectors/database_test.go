@@ -427,7 +427,7 @@ func (suite *vectorsTestSuite) testQuantization(quantization QuantizationType, b
 	suite.NoError(err)
 	suite.Equal(quantization, cfg.Type)
 	if quantization == QuantizationSQ || quantization == QuantizationPQ {
-		suite.True(cfg.VectorConfig.Matches(VectorConfig{Type: quantization, Bits: bits}))
+		suite.True(cfg.Matches(VectorConfig{Type: quantization, Bits: bits}))
 	}
 	if bits > 0 {
 		suite.Equal(bits, cfg.Bits)
