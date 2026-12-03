@@ -16,10 +16,12 @@ package worker
 
 import (
 	"context"
+	"encoding/base64"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/bits-and-blooms/bloom/v3"
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/floats"
@@ -180,11 +182,6 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 		}()
 		user := users[jobId]
 		userId := user.UserId
-		// skip inactive users before max recommend period
-		if !p.checkUserActiveTime(ctx, userId) || !p.checkRecommendCacheOutOfDate(ctx, userId) {
-			return
-		}
-		updateUserCount.Add(1)
 
 		recommendTime := time.Now()
 		recommender, err := logics.NewRecommender(p.Config.Recommend, p.CacheClient, p.DataClient, p.VectorClient, false, userId, nil)
@@ -192,6 +189,14 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 			log.Logger().Error("failed to create recommender", zap.String("user_id", userId), zap.Error(err))
 			return
 		}
+		if err := p.cacheReadBloomFilter(ctx, userId, recommender.UserFeedback()); err != nil {
+			log.Logger().Error("failed to cache read Bloom filter", zap.String("user_id", userId), zap.Error(err))
+		}
+		// skip inactive users before max recommend period
+		if !p.checkUserActiveTime(ctx, userId) || !p.checkRecommendCacheOutOfDate(ctx, userId) {
+			return
+		}
+		updateUserCount.Add(1)
 		if !p.dontskipColdStartUsers && recommender.IsColdStart() {
 			// skip cold-start users without any positive feedback
 			return
@@ -328,6 +333,24 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 	OfflineRecommendStepSecondsVec.WithLabelValues("user_based_recommend").Set(userBasedRecommendSeconds.Load())
 	OfflineRecommendStepSecondsVec.WithLabelValues("latest_recommend").Set(latestRecommendSeconds.Load())
 	OfflineRecommendStepSecondsVec.WithLabelValues("popular_recommend").Set(popularRecommendSeconds.Load())
+}
+
+func (p *Pipeline) cacheReadBloomFilter(ctx context.Context, userId string, feedback []data.Feedback) error {
+	items := make(map[string]struct{})
+	for _, f := range feedback {
+		if expression.MatchFeedbackTypeExpressions(p.Config.Recommend.DataSource.ReadFeedbackTypes, f.FeedbackType, f.Value) {
+			items[f.ItemId] = struct{}{}
+		}
+	}
+	filter := bloom.NewWithEstimates(uint(max(8, len(items))), 0.01)
+	for id := range items {
+		filter.AddString(id)
+	}
+	raw, err := filter.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	return p.CacheClient.Set(ctx, cache.String(cache.Key(cache.ReadBloomFilter, userId), base64.StdEncoding.EncodeToString(raw)))
 }
 
 // checkUserActiveTime checks if a user is active based on their last modification time.
