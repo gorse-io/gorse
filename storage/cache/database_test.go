@@ -185,7 +185,7 @@ func (suite *baseTestSuite) TestPurge() {
 	suite.NoError(err)
 	ret := suite.Get(ctx, "key")
 	suite.NoError(ret.err)
-	suite.Equal("value", ret.value)
+	suite.Equal("value", string(ret.value))
 	suite.True(ret.Exists())
 
 	// purge data
