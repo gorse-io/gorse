@@ -94,7 +94,7 @@ func (suite *ProxyTestSuite) TestValueRoundTrip() {
 	for _, want := range values {
 		got := suite.Database.Get(ctx, want.name)
 		suite.Require().True(got.Exists(), want.name)
-		s, err := got.String()
+		s, err := got.Bytes()
 		suite.Require().NoError(err)
 		suite.Equal(want.value, s, want.name)
 	}

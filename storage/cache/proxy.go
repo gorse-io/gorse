@@ -63,10 +63,7 @@ func (p *ProxyServer) Get(ctx context.Context, request *protocol.GetRequest) (*p
 func (p *ProxyServer) Set(ctx context.Context, request *protocol.SetRequest) (*protocol.SetResponse, error) {
 	values := make([]Value, len(request.Values))
 	for i, value := range request.Values {
-		values[i] = Value{
-			name:  value.GetName(),
-			value: string(value.GetValue()),
-		}
+		values[i] = Bytes(value.GetName(), value.GetValue())
 	}
 	return &protocol.SetResponse{}, p.database.Set(ctx, values...)
 }
@@ -200,7 +197,7 @@ func (p ProxyClient) Set(ctx context.Context, values ...Value) error {
 	for i, value := range values {
 		pbValues[i] = &protocol.Value{
 			Name:  value.name,
-			Value: []byte(value.value),
+			Value: value.value,
 		}
 	}
 	_, err := p.CacheStoreClient.Set(ctx, &protocol.SetRequest{

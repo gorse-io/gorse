@@ -105,7 +105,7 @@ func Key(keys ...string) string {
 
 type Value struct {
 	name  string
-	value string
+	value []byte
 }
 
 // Name returns the name of the value.
@@ -113,26 +113,29 @@ func (v Value) Name() string {
 	return v.name
 }
 
-// Value returns the raw string representation of the value.
-func (v Value) Value() string {
+// Value returns the raw bytes of the value.
+func (v Value) Value() []byte {
 	return v.value
 }
 
 func String(name, value string) Value {
-	return Value{name: name, value: value}
+	return Bytes(name, []byte(value))
 }
 
 // Bytes creates a cache entry containing arbitrary bytes.
 func Bytes(name string, value []byte) Value {
-	return Value{name: name, value: string(value)}
+	if value == nil {
+		value = []byte{}
+	}
+	return Value{name: name, value: value}
 }
 
 func Integer(name string, value int) Value {
-	return Value{name: name, value: strconv.Itoa(value)}
+	return String(name, strconv.Itoa(value))
 }
 
 func Time(name string, value time.Time) Value {
-	return Value{name: name, value: value.String()}
+	return String(name, value.String())
 }
 
 type ReturnValue struct {

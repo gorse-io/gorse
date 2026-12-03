@@ -165,7 +165,7 @@ func (m MongoDB) Set(ctx context.Context, values ...Value) error {
 		models = append(models, mongo.NewUpdateOneModel().
 			SetUpsert(true).
 			SetFilter(bson.M{"_id": value.name}).
-			SetUpdate(bson.M{"$set": bson.M{"_id": value.name, "value": []byte(value.value)}}))
+			SetUpdate(bson.M{"$set": bson.M{"_id": value.name, "value": value.value}}))
 	}
 	_, err := c.BulkWrite(ctx, models)
 	return errors.WithStack(err)
