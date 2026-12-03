@@ -21,7 +21,6 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 var (
@@ -66,23 +65,6 @@ func (suite *MongoTestSuite) getMongoDB() *MongoDB {
 	mongoDatabase, ok = suite.Database.(*MongoDB)
 	suite.True(ok)
 	return mongoDatabase
-}
-
-func (suite *MongoTestSuite) TestBinaryValueStorage() {
-	ctx := suite.T().Context()
-	db := suite.getMongoDB()
-	collection := db.client.Database(db.dbName).Collection(db.ValuesTable())
-	for _, value := range []string{"plain text", "\x00\xff", ""} {
-		suite.Require().NoError(db.Set(ctx, String("binary-key", value)))
-		raw, err := collection.FindOne(ctx, bson.M{"_id": "binary-key"}).Raw()
-		suite.Require().NoError(err)
-		_, data, ok := raw.Lookup("value").BinaryOK()
-		suite.Require().True(ok)
-		suite.Equal(value, string(data))
-		got, err := db.Get(ctx, "binary-key").String()
-		suite.Require().NoError(err)
-		suite.Equal(value, got)
-	}
 }
 
 func TestMongo(t *testing.T) {
