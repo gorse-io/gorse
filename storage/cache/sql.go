@@ -308,7 +308,7 @@ func (db *SQLDatabase) Set(ctx context.Context, values ...Value) error {
 		if !valueSet.Contains(value.name) {
 			rows = append(rows, SQLValue{
 				Name:  value.name,
-				Value: []byte(value.value),
+				Value: value.value,
 			})
 			valueSet.Add(value.name)
 		}
