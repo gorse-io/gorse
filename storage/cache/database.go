@@ -46,6 +46,9 @@ const (
 	RecommendDigest                  = "recommend_digest"
 	RecommendUpdateTime              = "recommend_update_time"
 
+	// ReadBloomFilter stores a base64-encoded binary Bloom filter of a user's read item IDs.
+	ReadBloomFilter = "read_bloom_filter"
+
 	// ItemCategories is the set of item categories. The format of key:
 	//	Global item categories - item_categories
 	ItemCategories = "item_categories"
