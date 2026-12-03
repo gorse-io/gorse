@@ -46,7 +46,7 @@ const (
 	RecommendDigest                  = "recommend_digest"
 	RecommendUpdateTime              = "recommend_update_time"
 
-	// ReadBloomFilter stores a base64-encoded binary Bloom filter of a user's read item IDs.
+	// ReadBloomFilter stores a binary Bloom filter of a user's read item IDs.
 	ReadBloomFilter = "read_bloom_filter"
 
 	// ItemCategories is the set of item categories. The format of key:
@@ -122,6 +122,11 @@ func String(name, value string) Value {
 	return Value{name: name, value: value}
 }
 
+// Bytes creates a cache entry containing arbitrary bytes.
+func Bytes(name string, value []byte) Value {
+	return Value{name: name, value: string(value)}
+}
+
 func Integer(name string, value int) Value {
 	return Value{name: name, value: strconv.Itoa(value)}
 }
@@ -154,6 +159,14 @@ func (r *ReturnValue) String() (string, error) {
 		return "", nil
 	}
 	return r.value, nil
+}
+
+// Bytes returns the raw value, or nil if the key does not exist.
+func (r *ReturnValue) Bytes() ([]byte, error) {
+	if r.err != nil || !r.exists {
+		return nil, r.err
+	}
+	return []byte(r.value), nil
 }
 
 func (r *ReturnValue) Integer() (int, error) {

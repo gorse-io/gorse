@@ -152,6 +152,18 @@ func (suite *baseTestSuite) TestExists() {
 	suite.Equal(0, intVal)
 }
 
+func (suite *baseTestSuite) TestBinaryValue() {
+	ctx := suite.T().Context()
+	for _, want := range [][]byte{{0, 0xff, 0x80, 0}, {}} {
+		suite.Require().NoError(suite.Set(ctx, Bytes("key", want)))
+		result := suite.Get(ctx, "key")
+		suite.True(result.Exists())
+		got, err := result.Bytes()
+		suite.Require().NoError(err)
+		suite.Equal(want, got)
+	}
+}
+
 func (suite *baseTestSuite) TestScan() {
 	ctx := suite.T().Context()
 	err := suite.Set(ctx, String("1", "1"))
