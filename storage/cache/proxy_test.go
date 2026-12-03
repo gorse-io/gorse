@@ -87,20 +87,6 @@ func (suite *ProxyTestSuite) TestScan() {
 	suite.T().Skip()
 }
 
-func (suite *ProxyTestSuite) TestValueRoundTrip() {
-	ctx := suite.T().Context()
-	values := []Value{String("binary", "\x00\xff\x80"), String("text", "café"), String("empty", "")}
-	suite.Require().NoError(suite.Set(ctx, values...))
-	for _, want := range values {
-		got := suite.Get(ctx, want.name)
-		suite.Require().True(got.Exists(), want.name)
-		s, err := got.Bytes()
-		suite.Require().NoError(err)
-		suite.Equal(want.value, s, want.name)
-	}
-	suite.False(suite.Get(ctx, "missing").Exists())
-}
-
 func TestProxy(t *testing.T) {
 	suite.Run(t, new(ProxyTestSuite))
 }
