@@ -53,11 +53,8 @@ func (p *ProxyServer) Ping(context.Context, *protocol.PingRequest) (*protocol.Pi
 }
 
 func (p *ProxyServer) Get(ctx context.Context, request *protocol.GetRequest) (*protocol.GetResponse, error) {
-	value := p.database.Get(ctx, request.GetName())
-	if !value.Exists() {
-		return &protocol.GetResponse{}, nil
-	}
-	return &protocol.GetResponse{Value: []byte(value.value)}, value.err
+	value, err := p.database.Get(ctx, request.GetName()).Bytes()
+	return &protocol.GetResponse{Value: value}, err
 }
 
 func (p *ProxyServer) Set(ctx context.Context, request *protocol.SetRequest) (*protocol.SetResponse, error) {
@@ -214,9 +211,9 @@ func (p ProxyClient) Get(ctx context.Context, name string) *ReturnValue {
 		return &ReturnValue{err: err, exists: false}
 	}
 	if resp.Value == nil {
-		return &ReturnValue{value: "", exists: false}
+		return &ReturnValue{}
 	}
-	return &ReturnValue{value: string(resp.GetValue()), err: err, exists: true}
+	return &ReturnValue{value: resp.GetValue(), err: err, exists: true}
 }
 
 func (p ProxyClient) Delete(ctx context.Context, name string) error {

@@ -175,7 +175,7 @@ func (m MongoDB) Get(ctx context.Context, name string) *ReturnValue {
 	c := m.client.Database(m.dbName).Collection(m.ValuesTable())
 	r := c.FindOne(ctx, bson.M{"_id": bson.M{"$eq": name}})
 	if err := r.Err(); err == mongo.ErrNoDocuments {
-		return &ReturnValue{value: "", exists: false}
+		return &ReturnValue{}
 	} else if err != nil {
 		return &ReturnValue{err: errors.WithStack(err), exists: false}
 	}
@@ -187,7 +187,7 @@ func (m MongoDB) Get(ctx context.Context, name string) *ReturnValue {
 		if !ok {
 			return &ReturnValue{err: errors.Errorf("expected binary cache value, got %s", field.Type)}
 		}
-		return &ReturnValue{value: string(data), exists: true}
+		return &ReturnValue{value: data, exists: true}
 	}
 }
 

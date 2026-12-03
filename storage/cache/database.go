@@ -139,13 +139,13 @@ func Time(name string, value time.Time) Value {
 }
 
 type ReturnValue struct {
-	value  string
+	value  []byte
 	err    error
 	exists bool
 }
 
 // NewReturnValue creates a return value with the specified existence state.
-func NewReturnValue(value string, exists bool) *ReturnValue {
+func NewReturnValue(value []byte, exists bool) *ReturnValue {
 	return &ReturnValue{value: value, exists: exists}
 }
 
@@ -161,7 +161,7 @@ func (r *ReturnValue) String() (string, error) {
 	if !r.exists {
 		return "", nil
 	}
-	return r.value, nil
+	return string(r.value), nil
 }
 
 // Bytes returns the raw value, or nil if the key does not exist.
@@ -169,7 +169,10 @@ func (r *ReturnValue) Bytes() ([]byte, error) {
 	if r.err != nil || !r.exists {
 		return nil, r.err
 	}
-	return []byte(r.value), nil
+	if r.value == nil {
+		return []byte{}, nil
+	}
+	return r.value, nil
 }
 
 func (r *ReturnValue) Integer() (int, error) {
@@ -179,7 +182,7 @@ func (r *ReturnValue) Integer() (int, error) {
 	if !r.exists {
 		return 0, nil
 	}
-	return strconv.Atoi(r.value)
+	return strconv.Atoi(string(r.value))
 }
 
 func (r *ReturnValue) Time() (time.Time, error) {
@@ -189,7 +192,7 @@ func (r *ReturnValue) Time() (time.Time, error) {
 	if !r.exists {
 		return time.Time{}, nil
 	}
-	t, err := dateparse.ParseAny(r.value)
+	t, err := dateparse.ParseAny(string(r.value))
 	if err != nil {
 		return time.Time{}, errors.WithStack(err)
 	}

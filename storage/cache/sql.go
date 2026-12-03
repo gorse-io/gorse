@@ -170,37 +170,7 @@ func (db *SQLDatabase) Ping() error {
 	return db.client.Ping()
 }
 
-// migrateValueBytes preserves the contents of the old varchar column. MySQL
-// converts it to a blob in AutoMigrate without a custom conversion.
-func (db *SQLDatabase) migrateValueBytes() error {
-	if db.driver == MySQL || !db.gormDB.Migrator().HasTable(&SQLValue{}) {
-		return nil
-	}
-	columns, err := db.gormDB.Migrator().ColumnTypes(&SQLValue{})
-	if err != nil {
-		return err
-	}
-	for _, column := range columns {
-		if column.Name() != "value" || !strings.HasPrefix(strings.ToLower(column.DatabaseTypeName()), "varchar") {
-			continue
-		}
-		table := clause.Table{Name: db.ValuesTable()}
-		switch db.driver {
-		case Postgres:
-			// A bytea cast would interpret backslashes in legacy text as escapes.
-			return db.gormDB.Exec("ALTER TABLE ? ALTER COLUMN value TYPE bytea USING convert_to(value, 'UTF8')", table).Error
-		case SQLite:
-			// Changing SQLite column affinity alone leaves stored text as TEXT.
-			return db.gormDB.Exec("UPDATE ? SET value = CAST(value AS BLOB) WHERE typeof(value) = 'text'", table).Error
-		}
-	}
-	return nil
-}
-
 func (db *SQLDatabase) Init() error {
-	if err := db.migrateValueBytes(); err != nil {
-		return errors.WithStack(err)
-	}
 	err := db.gormDB.AutoMigrate(&SQLValue{}, &TimeSeriesPoint{})
 	if err != nil {
 		return errors.WithStack(err)
@@ -332,9 +302,9 @@ func (db *SQLDatabase) Get(ctx context.Context, name string) *ReturnValue {
 		if err != nil {
 			return &ReturnValue{err: errors.WithStack(err), exists: false}
 		}
-		return &ReturnValue{value: string(value), exists: true}
+		return &ReturnValue{value: value, exists: true}
 	}
-	return &ReturnValue{value: "", exists: false}
+	return &ReturnValue{}
 }
 
 func (db *SQLDatabase) Delete(ctx context.Context, name string) error {
