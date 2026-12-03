@@ -165,7 +165,7 @@ func (m MongoDB) Set(ctx context.Context, values ...Value) error {
 		models = append(models, mongo.NewUpdateOneModel().
 			SetUpsert(true).
 			SetFilter(bson.M{"_id": value.name}).
-			SetUpdate(bson.M{"$set": bson.M{"_id": value.name, "value": value.value}}))
+			SetUpdate(bson.M{"$set": bson.M{"_id": value.name, "value": []byte(value.value)}}))
 	}
 	_, err := c.BulkWrite(ctx, models)
 	return errors.WithStack(err)
@@ -182,7 +182,12 @@ func (m MongoDB) Get(ctx context.Context, name string) *ReturnValue {
 	if raw, err := r.Raw(); err != nil {
 		return &ReturnValue{err: errors.WithStack(err), exists: false}
 	} else {
-		return &ReturnValue{value: raw.Lookup("value").StringValue(), exists: true}
+		field := raw.Lookup("value")
+		_, data, ok := field.BinaryOK()
+		if !ok {
+			return &ReturnValue{err: errors.Errorf("expected binary cache value, got %s", field.Type)}
+		}
+		return &ReturnValue{value: string(data), exists: true}
 	}
 }
 

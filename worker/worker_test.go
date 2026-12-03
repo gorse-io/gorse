@@ -17,7 +17,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -238,9 +237,7 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	suite.Require().NoError(err)
 	suite.Recommend(ctx, []data.User{{UserId: "a"}, {UserId: "b"}}, nil)
 	for _, user := range []string{"a", "b"} {
-		value, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, user)).String()
-		suite.Require().NoError(err)
-		raw, err := base64.StdEncoding.DecodeString(value)
+		raw, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, user)).Bytes()
 		suite.Require().NoError(err)
 		var filter bloom.BloomFilter
 		suite.Require().NoError(filter.UnmarshalBinary(raw))

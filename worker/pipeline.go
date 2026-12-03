@@ -16,7 +16,6 @@ package worker
 
 import (
 	"context"
-	"encoding/base64"
 	"strings"
 	"sync"
 	"time"
@@ -350,7 +349,7 @@ func (p *Pipeline) cacheReadBloomFilter(ctx context.Context, userId string, feed
 	if err != nil {
 		return err
 	}
-	return p.CacheClient.Set(ctx, cache.String(cache.Key(cache.ReadBloomFilter, userId), base64.StdEncoding.EncodeToString(raw)))
+	return p.CacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, userId), raw))
 }
 
 // checkUserActiveTime checks if a user is active based on their last modification time.

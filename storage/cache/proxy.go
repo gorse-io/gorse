@@ -57,7 +57,7 @@ func (p *ProxyServer) Get(ctx context.Context, request *protocol.GetRequest) (*p
 	if !value.Exists() {
 		return &protocol.GetResponse{}, nil
 	}
-	return &protocol.GetResponse{Value: new(value.value)}, value.err
+	return &protocol.GetResponse{Value: []byte(value.value)}, value.err
 }
 
 func (p *ProxyServer) Set(ctx context.Context, request *protocol.SetRequest) (*protocol.SetResponse, error) {
@@ -65,7 +65,7 @@ func (p *ProxyServer) Set(ctx context.Context, request *protocol.SetRequest) (*p
 	for i, value := range request.Values {
 		values[i] = Value{
 			name:  value.GetName(),
-			value: value.GetValue(),
+			value: string(value.GetValue()),
 		}
 	}
 	return &protocol.SetResponse{}, p.database.Set(ctx, values...)
@@ -200,7 +200,7 @@ func (p ProxyClient) Set(ctx context.Context, values ...Value) error {
 	for i, value := range values {
 		pbValues[i] = &protocol.Value{
 			Name:  value.name,
-			Value: value.value,
+			Value: []byte(value.value),
 		}
 	}
 	_, err := p.CacheStoreClient.Set(ctx, &protocol.SetRequest{
@@ -219,7 +219,7 @@ func (p ProxyClient) Get(ctx context.Context, name string) *ReturnValue {
 	if resp.Value == nil {
 		return &ReturnValue{value: "", exists: false}
 	}
-	return &ReturnValue{value: resp.GetValue(), err: err, exists: true}
+	return &ReturnValue{value: string(resp.GetValue()), err: err, exists: true}
 }
 
 func (p ProxyClient) Delete(ctx context.Context, name string) error {

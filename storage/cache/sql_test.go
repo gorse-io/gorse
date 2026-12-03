@@ -24,6 +24,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -134,6 +135,33 @@ func (suite *SQLiteTestSuite) TearDownSuite() {
 
 func TestSQLite(t *testing.T) {
 	suite.Run(t, new(SQLiteTestSuite))
+}
+
+func TestSQLiteBinaryValueMigration(t *testing.T) {
+	database, err := Open("sqlite://"+t.TempDir()+"/cache.db", "gorse_")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	db := database.(*SQLDatabase)
+	_, err = db.client.Exec(`CREATE TABLE gorse_values (name varchar(256) PRIMARY KEY, value varchar(256) NOT NULL)`)
+	require.NoError(t, err)
+	const legacy = `café\x4142`
+	_, err = db.client.Exec(`INSERT INTO gorse_values VALUES ('key', ?)`, legacy)
+	require.NoError(t, err)
+	require.NoError(t, db.Init())
+	check := func(want string) {
+		t.Helper()
+		got, err := db.Get(t.Context(), "key").String()
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+		var kind string
+		require.NoError(t, db.client.QueryRow(`SELECT typeof(value) FROM gorse_values WHERE name='key'`).Scan(&kind))
+		require.Equal(t, "blob", kind)
+	}
+	check(legacy)
+	for _, value := range []string{"", strings.Repeat("\x00\xff", 512), "plain text"} {
+		require.NoError(t, db.Set(t.Context(), String("key", value)))
+		check(value)
+	}
 }
 
 func assertQuery(t *testing.T, connection *sql.DB, sql string, expected string) {
