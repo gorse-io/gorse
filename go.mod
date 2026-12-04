@@ -32,7 +32,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/securecookie v1.1.2
 	github.com/gorse-io/dashboard v0.5.20260714
-	github.com/gorse-io/gorse-go v0.5.0-alpha.3.0.20260613082921-062d740c10a2
+	github.com/gorse-io/gorse-go v0.5.0-alpha.3.0.20261204023607-0fc5f382fa7c
 	github.com/gorse-io/xvec v0.0.0-20261002134013-db70c9ad03b0
 	github.com/invopop/jsonschema v0.13.0
 	github.com/jaswdr/faker v1.19.1
