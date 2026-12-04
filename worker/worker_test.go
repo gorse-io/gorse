@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bits-and-blooms/bloom/v3"
 	"github.com/c-bata/goptuna"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
@@ -222,6 +223,27 @@ func (suite *WorkerTestSuite) TestRecommendCollaborative() {
 		{Id: "1", Score: 1, Categories: []string{"*"}, Timestamp: recommendTime},
 		{Id: "0", Score: 0, Categories: []string{}, Timestamp: recommendTime},
 	}, recommends)
+}
+
+func (suite *WorkerTestSuite) TestReadBloomFilter() {
+	ctx := suite.T().Context()
+	suite.dontskipColdStartUsers = false
+	suite.Config.Recommend.DataSource.ReadFeedbackTypes = []expression.FeedbackTypeExpression{expression.MustParseFeedbackTypeExpression("view")}
+	err := suite.DataClient.BatchInsertFeedback(ctx, []data.Feedback{
+		{FeedbackType: "view", UserId: "a", ItemId: "seen"},
+		{FeedbackType: "view", UserId: "a", ItemId: "future", Timestamp: time.Now().Add(time.Hour)},
+		{FeedbackType: "other", UserId: "b", ItemId: "seen"},
+	}, true, true, true)
+	suite.Require().NoError(err)
+	suite.Recommend(ctx, []data.User{{UserId: "a"}, {UserId: "b"}}, nil)
+	for _, user := range []string{"a", "b"} {
+		raw, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, user)).Bytes()
+		suite.Require().NoError(err)
+		var filter bloom.BloomFilter
+		suite.Require().NoError(filter.UnmarshalBinary(raw))
+		suite.Equal(user == "a", filter.TestString("seen"))
+		suite.False(filter.TestString("future"))
+	}
 }
 
 func (suite *WorkerTestSuite) TestRecommendColdStart() {
