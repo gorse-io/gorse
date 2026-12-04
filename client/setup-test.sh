@@ -1,6 +1,12 @@
 #!/bin/bash
 set -e
 
+version=${1-latest}
+if [[ $# -gt 1 || ! $version =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+    echo "Usage: $0 [image-tag]" >&2
+    exit 2
+fi
+
 # Download config
 if [ ! -f ./config.toml ]; then
     wget https://github.com/gorse-io/gorse/raw/refs/heads/master/client/config.toml
@@ -12,7 +18,7 @@ if [ ! -f ./docker-compose.yml ]; then
 version: '3'
 services:
     master:
-        image: zhenghaoz/gorse-in-one:latest
+        image: zhenghaoz/gorse-in-one:${version}
         ports:
             - 8088:8088
         volumes:
@@ -22,10 +28,17 @@ services:
             - GORSE_CACHE_STORE=sqlite:///var/lib/gorse/cache.sqlite3
         command: ["-c", "/etc/gorse/config.toml", "--cache-path", "/var/lib/gorse"]
 EOF
+    docker compose up -d
+elif [[ $# -eq 1 ]]; then
+    # Override only the image for this run; preserve the existing file.
+    docker compose -f docker-compose.yml -f - up -d <<EOF
+services:
+    master:
+        image: zhenghaoz/gorse-in-one:${version}
+EOF
+else
+    docker compose up -d
 fi
-
-# Start Gorse
-docker compose up -d
 
 # Download MovieLens 100k dataset
 if [ ! -f ./ml-100k.bin ]; then
