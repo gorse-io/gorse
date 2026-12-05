@@ -83,6 +83,15 @@ func (suite *ProxyTestSuite) TestPurge() {
 	suite.T().Skip()
 }
 
+func (suite *ProxyTestSuite) TestNumericLabelRoundTrip() {
+	ctx := suite.T().Context()
+	labels := map[string]any{"ids": []any{int64(9007199254740993), 1.23}}
+	suite.Require().NoError(suite.Database.BatchInsertUsers(ctx, []User{{UserId: "precision", Labels: labels}}))
+	user, err := suite.Database.GetUser(ctx, "precision")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"ids": []any{9007199254740992.0, 1.23}}, user.Labels)
+}
+
 func TestProxy(t *testing.T) {
 	suite.Run(t, new(ProxyTestSuite))
 }

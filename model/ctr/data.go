@@ -74,6 +74,8 @@ func convertLabels(result []Label, prefix string, o any) []Label {
 			Name:  prefix + labels,
 			Value: 1,
 		})
+	case float64:
+		result = append(result, Label{Name: prefix, Value: float32(labels)})
 	case json.Number:
 		value, _ := labels.Float64()
 		result = append(result, Label{
@@ -130,6 +132,11 @@ func convertEmbeddings(result []Embedding, prefix string, o any) []Embedding {
 			case int:
 				value = append(value, float32(v))
 			case json.Number:
+				n, err := strconv.ParseFloat(v.String(), 32)
+				if err != nil {
+					return result
+				}
+				value = append(value, float32(n))
 			default:
 				return result
 			}

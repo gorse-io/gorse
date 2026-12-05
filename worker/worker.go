@@ -18,7 +18,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -500,13 +500,7 @@ func (w *Worker) pullUsers(peers []string, me string) ([]data.User, error) {
 	return users, nil
 }
 
-type HealthStatus struct {
-	Ready               bool
-	DataStoreError      error
-	CacheStoreError     error
-	DataStoreConnected  bool
-	CacheStoreConnected bool
-}
+type HealthStatus = monitor.HealthStatus
 
 func (w *Worker) checkHealth() HealthStatus {
 	healthStatus := HealthStatus{}
