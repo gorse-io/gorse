@@ -625,6 +625,15 @@ func (t *Tensor) matMul(other *Tensor, transpose1, transpose2 bool, jobs int) *T
 	}
 }
 
+func batchRanges(b, jobs int, f func(int)) {
+	n := min(b, max(1, jobs))
+	_ = parallel.For(context.Background(), n, n, func(j int) {
+		for i := b * j / n; i < b*(j+1)/n; i++ {
+			f(i)
+		}
+	})
+}
+
 func (t *Tensor) batchMatMul(other *Tensor, transpose1, transpose2 bool, jobs int) *Tensor {
 	if len(t.shape) != 3 || len(other.shape) != 3 {
 		panic("BatchMatMul requires 3-D tensors")
@@ -637,7 +646,7 @@ func (t *Tensor) batchMatMul(other *Tensor, transpose1, transpose2 bool, jobs in
 		}
 		b, m, n, k = t.shape[0], t.shape[1], other.shape[2], t.shape[2]
 		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
+		batchRanges(b, jobs, func(i int) {
 			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], k, other.Data[float32]()[i*n*k:(i+1)*n*k], n, result[i*m*n:(i+1)*m*n], n)
 		})
 	} else if transpose1 && !transpose2 {
@@ -646,7 +655,7 @@ func (t *Tensor) batchMatMul(other *Tensor, transpose1, transpose2 bool, jobs in
 		}
 		b, m, n, k = t.shape[0], t.shape[2], other.shape[2], t.shape[1]
 		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
+		batchRanges(b, jobs, func(i int) {
 			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], m, other.Data[float32]()[i*n*k:(i+1)*n*k], n, result[i*m*n:(i+1)*m*n], n)
 		})
 	} else if !transpose1 && transpose2 {
@@ -655,7 +664,7 @@ func (t *Tensor) batchMatMul(other *Tensor, transpose1, transpose2 bool, jobs in
 		}
 		b, m, n, k = t.shape[0], t.shape[1], other.shape[1], t.shape[2]
 		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
+		batchRanges(b, jobs, func(i int) {
 			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], k, other.Data[float32]()[i*n*k:(i+1)*n*k], k, result[i*m*n:(i+1)*m*n], n)
 		})
 	} else {
@@ -664,7 +673,7 @@ func (t *Tensor) batchMatMul(other *Tensor, transpose1, transpose2 bool, jobs in
 		}
 		b, m, n, k = t.shape[0], t.shape[2], other.shape[1], t.shape[1]
 		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
+		batchRanges(b, jobs, func(i int) {
 			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], m, other.Data[float32]()[i*n*k:(i+1)*n*k], k, result[i*m*n:(i+1)*m*n], n)
 		})
 	}
