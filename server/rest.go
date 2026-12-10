@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/pprof"
 	"strconv"
@@ -58,6 +59,7 @@ const (
 	MeasurementsAPITag   = "measurements"
 	DetractedAPITag      = "deprecated"
 	apiDocsPath          = "/apidocs/"
+	labelsPatchNotes     = "With application/json, Labels is replaced as a whole. With application/merge-patch+json, send an object containing Labels to merge its members (null removes a member). With application/json-patch+json, send an array of operations with JSON Pointer paths rooted at /Labels. The two patch media types modify only Labels, accept only identity content encoding, and limit the request body to 3 MiB and the resource ID to 4 KiB."
 )
 
 // RestServer implements a REST-ful API server.
@@ -255,6 +257,7 @@ func (s *RestServer) CreateWebService() {
 	// Modify a user
 	ws.Route(ws.PATCH("/user/{user-id}").To(s.modifyUser).
 		Doc("Modify a user.").
+		Notes(labelsPatchNotes).
 		Metadata(restfulspec.KeyOpenAPITags, []string{UsersAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("user-id", "User ID").DataType("string")).
@@ -306,6 +309,7 @@ func (s *RestServer) CreateWebService() {
 	// Modify an item
 	ws.Route(ws.PATCH("/item/{item-id}").To(s.modifyItem).
 		Doc("Modify an item.").
+		Notes(labelsPatchNotes).
 		Metadata(restfulspec.KeyOpenAPITags, []string{ItemsAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("item-id", "Item ID").DataType("string")).
@@ -1305,6 +1309,73 @@ func (s *RestServer) insertUser(request *restful.Request, response *restful.Resp
 	Ok(response, Success{RowAffected: 1})
 }
 
+// handleLabelsPatch leaves legacy entity patches to the existing handler.
+func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Response, id, modifyTimeKey string, apply func(context.Context, string, data.LabelsPatch) error) bool {
+	var mediaType string
+	header := req.Request.Header
+	if values := header.Values("Content-Type"); len(values) != 0 {
+		var err error
+		mediaType, _, err = mime.ParseMediaType(values[0])
+		if len(values) != 1 || err != nil || !strings.Contains(mediaType, "/") {
+			BadRequest(resp, errors.New("invalid Content-Type"))
+			return true
+		}
+	}
+	isLabelsPatch := mediaType == "application/merge-patch+json" || mediaType == "application/json-patch+json"
+	if values := header.Values("Content-Encoding"); len(values) != 0 {
+		encoding := strings.ToLower(strings.TrimSpace(values[0]))
+		// ReadEntity can decode gzip and deflate for legacy entity updates.
+		legacyCompressed := !isLabelsPatch && (encoding == "gzip" || encoding == "deflate")
+		if len(values) != 1 || (encoding != "identity" && !legacyCompressed) {
+			Error(resp, http.StatusUnsupportedMediaType, errors.New("unsupported Content-Encoding"))
+			return true
+		}
+		header.Set("Content-Encoding", encoding)
+	}
+	if !isLabelsPatch {
+		return false
+	}
+	// Bound both variable-length fields so every accepted patch fits the proxy's
+	// default 4 MiB gRPC receive limit, including its protobuf envelope.
+	const maxPatchBytes = 3 << 20
+	const maxPatchIDBytes = 4 << 10
+	if len(id) > maxPatchIDBytes {
+		Error(resp, http.StatusRequestEntityTooLarge, errors.New("labels patch resource ID exceeds 4 KiB"))
+		return true
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(resp.ResponseWriter, req.Request.Body, maxPatchBytes))
+	if err != nil {
+		var limitErr *http.MaxBytesError
+		if errors.As(err, &limitErr) {
+			Error(resp, http.StatusRequestEntityTooLarge, err)
+		} else {
+			BadRequest(resp, err)
+		}
+		return true
+	}
+	ctx := req.Request.Context()
+	err = apply(ctx, id, data.LabelsPatch{MediaType: mediaType, Document: body, MaxSize: s.Config.Quota.MaxLabelsSize})
+	switch {
+	case err == nil:
+		if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(modifyTimeKey, id), time.Now())); err != nil {
+			// The patch has committed; retrying it may apply an array operation twice.
+			log.ResponseLogger(resp).Warn("failed to cache modification time after labels patch", zap.Error(err))
+		}
+		Ok(resp, Success{RowAffected: 1})
+	case errors.Is(err, data.ErrInvalidLabelsPatch):
+		BadRequest(resp, err)
+	case errors.Is(err, data.ErrLabelsTooLarge):
+		TooManyRequests(resp, err)
+	case errors.Is(err, storage.ErrNotFound):
+		PageNotFound(resp, err)
+	case errors.Is(err, data.ErrLabelsConflict):
+		Error(resp, http.StatusConflict, err)
+	default:
+		InternalServerError(resp, err)
+	}
+	return true
+}
+
 func (s *RestServer) modifyUser(request *restful.Request, response *restful.Response) {
 	ctx := context.Background()
 	if request != nil && request.Request != nil {
@@ -1313,6 +1384,9 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	// get user id
 	userId := request.PathParameter("user-id")
 	// modify user
+	if s.handleLabelsPatch(request, response, userId, cache.LastModifyUserTime, s.DataClient.PatchUserLabels) {
+		return
+	}
 	var patch data.UserPatch
 	if err := request.ReadEntity(&patch); err != nil {
 		BadRequest(response, err)
@@ -1635,6 +1709,9 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		ctx = request.Request.Context()
 	}
 	itemId := request.PathParameter("item-id")
+	if s.handleLabelsPatch(request, response, itemId, cache.LastModifyItemTime, s.DataClient.PatchItemLabels) {
+		return
+	}
 	var patch data.ItemPatch
 	if err := request.ReadEntity(&patch); err != nil {
 		BadRequest(response, err)

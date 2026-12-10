@@ -47,6 +47,90 @@ type baseTestSuite struct {
 	Database
 }
 
+func mergeLabelsPatch(doc string) LabelsPatch {
+	return LabelsPatch{MediaType: "application/merge-patch+json", Document: []byte(doc), MaxSize: 1 << 20}
+}
+
+func (suite *baseTestSuite) TestPatchLabels() {
+	t := suite.T()
+	ctx := t.Context()
+	original := map[string]any{"keep": "old"}
+	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: original, Comment: "user comment"}}))
+	require.NoError(t, suite.BatchInsertItems(ctx, []Item{{ItemId: "id", Labels: original, IsHidden: true, Categories: []string{"category"}, Timestamp: time.Unix(100, 0).UTC(), Comment: "item comment"}}))
+	beforeUser, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	beforeItem, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	for _, apply := range []func(context.Context, string, LabelsPatch) error{suite.PatchUserLabels, suite.PatchItemLabels} {
+		require.ErrorIs(t, apply(ctx, "missing", mergeLabelsPatch(`{"Labels":null}`)), storage.ErrNotFound)
+		require.ErrorIs(t, apply(ctx, "id", mergeLabelsPatch(`{"Labels":true}`)), ErrInvalidLabelsPatch)
+	}
+	user, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, beforeUser, user)
+	item, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, item)
+	// MongoDB's write time is stored with millisecond precision.
+	time.Sleep(2 * time.Millisecond)
+	for _, apply := range []func(context.Context, string, LabelsPatch) error{suite.PatchUserLabels, suite.PatchItemLabels} {
+		require.NoError(t, apply(ctx, "id", mergeLabelsPatch(`{"Labels":{"x":"value"}}`)))
+	}
+	user, err = suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	item, err = suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.True(t, user.UpdateAt.After(beforeUser.UpdateAt))
+	require.True(t, item.UpdateAt.After(beforeItem.UpdateAt))
+	beforeUser.UpdateAt, beforeItem.UpdateAt = user.UpdateAt, item.UpdateAt
+	beforeUser.Labels = map[string]any{"keep": "old", "x": "value"}
+	beforeItem.Labels = beforeUser.Labels
+	require.Equal(t, beforeUser, user)
+	require.Equal(t, beforeItem, item)
+	require.NoError(t, suite.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":null}`)))
+	require.NoError(t, suite.PatchItemLabels(ctx, "id", mergeLabelsPatch(`{"Labels":null}`)))
+	user, err = suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Nil(t, user.Labels)
+	item, err = suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.Nil(t, item.Labels)
+}
+
+func (suite *baseTestSuite) TestConcurrentPatchLabels() {
+	t := suite.T()
+	ctx := t.Context()
+	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
+	const count = 12
+	start := make(chan struct{})
+	type result struct {
+		key string
+		err error
+	}
+	results := make(chan result, count)
+	for i := range count {
+		key := fmt.Sprintf("field%d", i)
+		go func() {
+			<-start
+			results <- result{key, suite.PatchUserLabels(ctx, "id", mergeLabelsPatch(fmt.Sprintf(`{"Labels":{%q:"yes"}}`, key)))}
+		}()
+	}
+	close(start)
+	want := map[string]any{}
+	for range count {
+		res := <-results
+		if res.err != nil {
+			require.ErrorIs(t, res.err, ErrLabelsConflict)
+			continue
+		}
+		want[res.key] = "yes"
+	}
+	require.NotEmpty(t, want)
+	user, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, want, user.Labels)
+}
+
 func (suite *baseTestSuite) getUsers(ctx context.Context, batchSize int) []User {
 	users := make([]User, 0)
 	var err error

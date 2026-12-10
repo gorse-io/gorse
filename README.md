@@ -62,6 +62,26 @@ For more information：
 - Explore [live demo](https://gitrec.gorse.io/), a recommender system for GitHub repositories
 - Discuss on [Discord](https://discord.gg/x6gAtNNkAE) or [GitHub Discussion](https://github.com/gorse-io/gorse/discussions)
 
+### Patch labels without replacing them
+
+`PATCH /api/user/{user-id}` and `PATCH /api/item/{item-id}` accept two label-only patch formats. Use `application/merge-patch+json` to merge nested keys, replace an array, or delete a key with `null`:
+
+```bash
+curl -X PATCH http://127.0.0.1:8088/api/user/bob \
+  -H 'Content-Type: application/merge-patch+json' \
+  -d '{"Labels":{"preferences":{"language":"Go"},"obsolete":null}}'
+```
+
+Use `application/json-patch+json` for ordered operations. This example appends to an existing `tags` array. Both `path` and `from` must refer to `/Labels` or one of its descendants. If an operation fails, none of the operations are saved.
+
+```bash
+curl -X PATCH http://127.0.0.1:8088/api/item/ollama:ollama \
+  -H 'Content-Type: application/json-patch+json' \
+  -d '[{"op":"add","path":"/Labels/tags/-","value":"llm"}]'
+```
+
+Existing `application/json` requests still replace the entire `Labels` value when supplied. Neither new format changes other resource fields. Both accept uncompressed request bodies up to 3 MiB. Operation lists are additionally limited to 256 operations, 1 MiB for the current document and patch combined, and a work budget. The configured label-size quota still applies to the result.
+
 ## Architecture
 
 Gorse is a single-node training and distributed prediction recommender system. Gorse stores data in MySQL (MariaDB), MongoDB, or Postgres, with intermediate results cached in Redis, MySQL (MariaDB), MongoDB and Postgres.

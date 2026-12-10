@@ -26,6 +26,14 @@ import (
 // NoDatabase means that no database used.
 type NoDatabase struct{}
 
+func (NoDatabase) PatchUserLabels(context.Context, string, LabelsPatch) error {
+	return storage.ErrNoDatabase
+}
+
+func (NoDatabase) PatchItemLabels(context.Context, string, LabelsPatch) error {
+	return storage.ErrNoDatabase
+}
+
 // Optimize is a no-op.
 func (NoDatabase) Optimize() error {
 	return storage.ErrNoDatabase

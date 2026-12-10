@@ -20,6 +20,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	mapset "github.com/deckarep/golang-set/v2"
@@ -73,7 +75,15 @@ func unpack(o any) any {
 		return nil
 	}
 	switch p := o.(type) {
+	case primitive.Decimal128:
+		if p.IsNaN() || p.IsInf() != 0 {
+			return p
+		}
+		return storedJSONNumber(json.Number(p.String()))
 	case primitive.A:
+		for i, v := range p {
+			p[i] = unpack(v)
+		}
 		return []any(p)
 	case primitive.D:
 		m := make(map[string]any)
@@ -375,6 +385,79 @@ func (db *MongoDB) BatchGetItems(ctx context.Context, itemIds []string, opts Get
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+func (db *MongoDB) PatchItemLabels(ctx context.Context, id string, patch LabelsPatch) error {
+	return db.patchLabels(ctx, db.ItemsTable(), "itemid", id, patch)
+}
+
+func (db *MongoDB) PatchUserLabels(ctx context.Context, id string, patch LabelsPatch) error {
+	return db.patchLabels(ctx, db.UsersTable(), "userid", id, patch)
+}
+
+// The driver's json.Number encoder falls back to a rounded BSON double for
+// decimal literals. Use doubles for exactly representable small integers
+// and Decimal128 for decimal/exponent input. unpack presents ordinary
+// decimals as float64 to existing embedding and expression consumers.
+func mongoLabelNumber(n json.Number) (any, error) {
+	if i, err := n.Int64(); err == nil {
+		if i >= -(1<<53) && i <= 1<<53 {
+			return float64(i), nil
+		}
+		return i, nil
+	}
+	digits, exp, ok := numberParts(n.String())
+	if ok && len(strings.TrimPrefix(digits, "-")) <= 34 {
+		if v, err := primitive.ParseDecimal128(digits + "E" + strconv.FormatInt(exp, 10)); err == nil {
+			return v, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: number cannot be represented exactly in BSON", ErrInvalidLabelsPatch)
+}
+
+func (db *MongoDB) patchLabels(ctx context.Context, table, key, id string, patch LabelsPatch) error {
+	c := db.client.Database(db.dbName).Collection(table)
+	for range 3 {
+		var row struct {
+			ID     bson.RawValue `bson:"_id"`
+			Labels bson.RawValue `bson:"labels"`
+		}
+		err := c.FindOne(ctx, bson.M{key: id}, options.FindOne().SetProjection(bson.M{"labels": 1})).Decode(&row)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return fmt.Errorf("%s %s: %w", key, id, storage.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		filter := bson.M{"_id": row.ID, key: id}
+		var current any
+		if row.Labels.Type == 0 {
+			filter["labels"] = bson.M{"$exists": false}
+		} else {
+			if err = row.Labels.Unmarshal(&current); err != nil {
+				return err
+			}
+			// Compare the entire original value (not an element of an array).
+			// Raw BSON preserves key order; $literal keeps data out of the expression.
+			filter["$expr"] = bson.M{"$eq": bson.A{"$labels", bson.M{"$literal": row.Labels}}}
+		}
+		labels, err := patch.Apply(unpack(current))
+		if err != nil {
+			return err
+		}
+		labels, err = mapLabelNumbers(labels, mongoLabelNumber)
+		if err != nil {
+			return err
+		}
+		result, err := c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"labels": labels, "updateat": time.Now().UTC()}})
+		if err != nil {
+			return err
+		}
+		if result.MatchedCount != 0 {
+			return nil
+		}
+	}
+	return ErrLabelsConflict
 }
 
 // ModifyItem modify an item in MongoDB.

@@ -60,6 +60,8 @@ const (
 	DataStore_CountItems_FullMethodName             = "/protocol.DataStore/CountItems"
 	DataStore_CountFeedback_FullMethodName          = "/protocol.DataStore/CountFeedback"
 	DataStore_GetLatestItems_FullMethodName         = "/protocol.DataStore/GetLatestItems"
+	DataStore_PatchUserLabels_FullMethodName        = "/protocol.DataStore/PatchUserLabels"
+	DataStore_PatchItemLabels_FullMethodName        = "/protocol.DataStore/PatchItemLabels"
 )
 
 // DataStoreClient is the client API for DataStore service.
@@ -93,6 +95,8 @@ type DataStoreClient interface {
 	CountItems(ctx context.Context, in *CountItemsRequest, opts ...grpc.CallOption) (*CountItemsResponse, error)
 	CountFeedback(ctx context.Context, in *CountFeedbackRequest, opts ...grpc.CallOption) (*CountFeedbackResponse, error)
 	GetLatestItems(ctx context.Context, in *GetLatestItemsRequest, opts ...grpc.CallOption) (*GetLatestItemsResponse, error)
+	PatchUserLabels(ctx context.Context, in *PatchLabelsRequest, opts ...grpc.CallOption) (*PatchLabelsResponse, error)
+	PatchItemLabels(ctx context.Context, in *PatchLabelsRequest, opts ...grpc.CallOption) (*PatchLabelsResponse, error)
 }
 
 type dataStoreClient struct {
@@ -400,6 +404,26 @@ func (c *dataStoreClient) GetLatestItems(ctx context.Context, in *GetLatestItems
 	return out, nil
 }
 
+func (c *dataStoreClient) PatchUserLabels(ctx context.Context, in *PatchLabelsRequest, opts ...grpc.CallOption) (*PatchLabelsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PatchLabelsResponse)
+	err := c.cc.Invoke(ctx, DataStore_PatchUserLabels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *dataStoreClient) PatchItemLabels(ctx context.Context, in *PatchLabelsRequest, opts ...grpc.CallOption) (*PatchLabelsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(PatchLabelsResponse)
+	err := c.cc.Invoke(ctx, DataStore_PatchItemLabels_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DataStoreServer is the server API for DataStore service.
 // All implementations must embed UnimplementedDataStoreServer
 // for forward compatibility.
@@ -431,6 +455,8 @@ type DataStoreServer interface {
 	CountItems(context.Context, *CountItemsRequest) (*CountItemsResponse, error)
 	CountFeedback(context.Context, *CountFeedbackRequest) (*CountFeedbackResponse, error)
 	GetLatestItems(context.Context, *GetLatestItemsRequest) (*GetLatestItemsResponse, error)
+	PatchUserLabels(context.Context, *PatchLabelsRequest) (*PatchLabelsResponse, error)
+	PatchItemLabels(context.Context, *PatchLabelsRequest) (*PatchLabelsResponse, error)
 	mustEmbedUnimplementedDataStoreServer()
 }
 
@@ -521,6 +547,12 @@ func (UnimplementedDataStoreServer) CountFeedback(context.Context, *CountFeedbac
 }
 func (UnimplementedDataStoreServer) GetLatestItems(context.Context, *GetLatestItemsRequest) (*GetLatestItemsResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetLatestItems not implemented")
+}
+func (UnimplementedDataStoreServer) PatchUserLabels(context.Context, *PatchLabelsRequest) (*PatchLabelsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PatchUserLabels not implemented")
+}
+func (UnimplementedDataStoreServer) PatchItemLabels(context.Context, *PatchLabelsRequest) (*PatchLabelsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method PatchItemLabels not implemented")
 }
 func (UnimplementedDataStoreServer) mustEmbedUnimplementedDataStoreServer() {}
 func (UnimplementedDataStoreServer) testEmbeddedByValue()                   {}
@@ -1008,6 +1040,42 @@ func _DataStore_GetLatestItems_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _DataStore_PatchUserLabels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PatchLabelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DataStoreServer).PatchUserLabels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DataStore_PatchUserLabels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DataStoreServer).PatchUserLabels(ctx, req.(*PatchLabelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DataStore_PatchItemLabels_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(PatchLabelsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DataStoreServer).PatchItemLabels(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DataStore_PatchItemLabels_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DataStoreServer).PatchItemLabels(ctx, req.(*PatchLabelsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // DataStore_ServiceDesc is the grpc.ServiceDesc for DataStore service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1110,6 +1178,14 @@ var DataStore_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetLatestItems",
 			Handler:    _DataStore_GetLatestItems_Handler,
+		},
+		{
+			MethodName: "PatchUserLabels",
+			Handler:    _DataStore_PatchUserLabels_Handler,
+		},
+		{
+			MethodName: "PatchItemLabels",
+			Handler:    _DataStore_PatchItemLabels_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

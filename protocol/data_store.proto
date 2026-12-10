@@ -236,6 +236,19 @@ message GetLatestItemsResponse {
   repeated Item items = 1;
 }
 
+message PatchLabelsRequest {
+  string id = 1;
+  string media_type = 2;
+  bytes document = 3;
+  int64 max_size = 4;
+}
+
+message PatchLabelsResponse {}
+
+// Marks storage-level patch errors in gRPC status details, distinguishing
+// them from transport failures with the same status code.
+message LabelsPatchError {}
+
 service DataStore {
   rpc Ping(PingRequest) returns (PingResponse) {}
   rpc Reconcile(ReconcileRequest) returns (ReconcileResponse) {}
@@ -272,4 +285,6 @@ service DataStore {
   rpc CountItems(CountItemsRequest) returns (CountItemsResponse) {}
   rpc CountFeedback(CountFeedbackRequest) returns (CountFeedbackResponse) {}
   rpc GetLatestItems(GetLatestItemsRequest) returns (GetLatestItemsResponse) {}
+  rpc PatchUserLabels(PatchLabelsRequest) returns (PatchLabelsResponse) {}
+  rpc PatchItemLabels(PatchLabelsRequest) returns (PatchLabelsResponse) {}
 }

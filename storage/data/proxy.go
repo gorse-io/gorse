@@ -28,6 +28,8 @@ import (
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -587,6 +589,47 @@ func (p *ProxyServer) GetLatestItems(ctx context.Context, in *protocol.GetLatest
 	return &protocol.GetLatestItemsResponse{Items: pbItems}, nil
 }
 
+var labelsPatchErrors = [...]struct {
+	err  error
+	code codes.Code
+}{
+	{storage.ErrNotFound, codes.NotFound},
+	{ErrInvalidLabelsPatch, codes.InvalidArgument},
+	{ErrLabelsTooLarge, codes.ResourceExhausted},
+	{ErrLabelsConflict, codes.Aborted},
+}
+
+func serveLabelsPatch(ctx context.Context, in *protocol.PatchLabelsRequest, apply func(context.Context, string, LabelsPatch) error) (*protocol.PatchLabelsResponse, error) {
+	limit := int(in.MaxSize)
+	var err error
+	if int64(limit) != in.MaxSize {
+		err = fmt.Errorf("%w: max_size is out of range", ErrInvalidLabelsPatch)
+	} else {
+		err = apply(ctx, in.Id, LabelsPatch{MediaType: in.MediaType, Document: in.Document, MaxSize: limit})
+	}
+	if err == nil {
+		return &protocol.PatchLabelsResponse{}, nil
+	}
+	for _, kind := range labelsPatchErrors {
+		if errors.Is(err, kind.err) {
+			st, detailErr := status.New(kind.code, err.Error()).WithDetails(&protocol.LabelsPatchError{})
+			if detailErr != nil {
+				return nil, detailErr
+			}
+			return nil, st.Err()
+		}
+	}
+	return nil, err
+}
+
+func (p *ProxyServer) PatchUserLabels(ctx context.Context, in *protocol.PatchLabelsRequest) (*protocol.PatchLabelsResponse, error) {
+	return serveLabelsPatch(ctx, in, p.database.PatchUserLabels)
+}
+
+func (p *ProxyServer) PatchItemLabels(ctx context.Context, in *protocol.PatchLabelsRequest) (*protocol.PatchLabelsResponse, error) {
+	return serveLabelsPatch(ctx, in, p.database.PatchItemLabels)
+}
+
 type ProxyClient struct {
 	protocol.DataStoreClient
 }
@@ -595,6 +638,38 @@ func NewProxyClient(conn *grpc.ClientConn) *ProxyClient {
 	return &ProxyClient{
 		DataStoreClient: protocol.NewDataStoreClient(conn),
 	}
+}
+
+func labelsPatchRequest(id string, patch LabelsPatch) *protocol.PatchLabelsRequest {
+	return &protocol.PatchLabelsRequest{Id: id, MediaType: patch.MediaType, Document: patch.Document, MaxSize: int64(patch.MaxSize)}
+}
+
+func labelsPatchClientError(err error) error {
+	st, ok := status.FromError(err)
+	if !ok || err == nil {
+		return err
+	}
+	for _, detail := range st.Details() {
+		if _, ok := detail.(*protocol.LabelsPatchError); !ok {
+			continue
+		}
+		for _, kind := range labelsPatchErrors {
+			if st.Code() == kind.code {
+				return fmt.Errorf("%w: %s", kind.err, st.Message())
+			}
+		}
+	}
+	return err
+}
+
+func (p ProxyClient) PatchUserLabels(ctx context.Context, id string, patch LabelsPatch) error {
+	_, err := p.DataStoreClient.PatchUserLabels(ctx, labelsPatchRequest(id, patch))
+	return labelsPatchClientError(err)
+}
+
+func (p ProxyClient) PatchItemLabels(ctx context.Context, id string, patch LabelsPatch) error {
+	_, err := p.DataStoreClient.PatchItemLabels(ctx, labelsPatchRequest(id, patch))
+	return labelsPatchClientError(err)
 }
 
 func (p ProxyClient) Init() error {
@@ -694,7 +769,7 @@ func (p ProxyClient) GetItem(ctx context.Context, itemId string) (Item, error) {
 		return Item{}, fmt.Errorf("item %s %w", itemId, storage.ErrNotFound)
 	}
 	var labels any
-	if err = json.Unmarshal(resp.Item.Labels, &labels); err != nil {
+	if err = decodeStoredLabels(resp.Item.Labels, &labels); err != nil {
 		return Item{}, err
 	}
 	return Item{
@@ -866,7 +941,7 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 		return User{}, fmt.Errorf("user %s %w", userId, storage.ErrNotFound)
 	}
 	var labels any
-	if err = json.Unmarshal(resp.User.Labels, &labels); err != nil {
+	if err = decodeStoredLabels(resp.User.Labels, &labels); err != nil {
 		return User{}, err
 	}
 	return User{

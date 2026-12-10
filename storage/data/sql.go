@@ -18,8 +18,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -764,8 +767,15 @@ func (d *SQLDatabase) GetItem(ctx context.Context, itemId string) (Item, error) 
 	defer result.Close()
 	if result.Next() {
 		var item Item
-		if err = d.gormDB.ScanRows(result, &item); err != nil {
+		var categories, labels []byte
+		if err = result.Scan(&item.ItemId, &item.IsHidden, &categories, &item.Timestamp, &labels, &item.Comment, &item.UpdateAt); err != nil {
 			return Item{}, errors.WithStack(err)
+		}
+		if err = jsonutil.Unmarshal(categories, &item.Categories); err != nil {
+			return Item{}, err
+		}
+		if err = decodeStoredLabels(labels, &item.Labels); err != nil {
+			return Item{}, err
 		}
 		return item, nil
 	}
@@ -829,6 +839,99 @@ func (d *SQLDatabase) SearchItems(ctx context.Context, query string, n int) ([]S
 		items = append(items, item)
 	}
 	return items, errors.WithStack(result.Err())
+}
+
+func (d *SQLDatabase) PatchItemLabels(ctx context.Context, id string, patch LabelsPatch) error {
+	return d.patchLabels(ctx, d.ItemsTable(), "item_id", id, patch)
+}
+
+func (d *SQLDatabase) PatchUserLabels(ctx context.Context, id string, patch LabelsPatch) error {
+	return d.patchLabels(ctx, d.UsersTable(), "user_id", id, patch)
+}
+
+// MySQL parses decimal/exponent tokens as doubles even when they denote an
+// integer. Emit integral tokens as integers where MySQL can store them, and
+// canonicalize other numbers for a comparison with the actual stored JSON.
+func mysqlLabelNumber(n json.Number) (any, error) {
+	digits, exp, ok := numberParts(n.String())
+	if ok && exp >= 0 && int64(len(strings.TrimPrefix(digits, "-")))+exp <= 20 {
+		return json.Number(digits + strings.Repeat("0", int(exp))), nil
+	}
+	if f, err := n.Float64(); !ok || err != nil || (f == 0 && digits != "0") {
+		return nil, fmt.Errorf("%w: number cannot be represented exactly in MySQL JSON", ErrInvalidLabelsPatch)
+	}
+	return json.Number(digits + "e" + strconv.FormatInt(exp, 10)), nil
+}
+
+func (d *SQLDatabase) patchLabels(ctx context.Context, table, key, id string, patch LabelsPatch) error {
+	return d.gormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		row := tx.Table(table).Where(clause.Eq{Column: key, Value: id})
+		read := row.Session(&gorm.Session{}).Select("labels")
+		if d.driver == SQLite {
+			// SQLite has no FOR UPDATE. Start a write transaction before the
+			// read, without touching any rows or firing update triggers.
+			if err := tx.Table(table).Where("1 = 0").UpdateColumn("labels", gorm.Expr("labels")).Error; err != nil {
+				return err
+			}
+		} else {
+			read = read.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var current []byte
+		if err := read.Row().Scan(&current); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%s %s: %w", key, id, storage.ErrNotFound)
+			}
+			return err
+		}
+		labels, err := patch.Apply(json.RawMessage(current))
+		if err != nil {
+			return err
+		}
+		verifyNumbers := false
+		if d.driver == MySQL {
+			labels, err = mapLabelNumbers(labels, func(n json.Number) (any, error) {
+				verifyNumbers = true
+				return mysqlLabelNumber(n)
+			})
+			if err != nil {
+				return err
+			}
+		}
+		encoded, err := jsonutil.Marshal(labels)
+		if err != nil {
+			return err
+		}
+		var value any = string(encoded)
+		if _, scalarNumber := labels.(json.Number); scalarNumber && d.driver == SQLite {
+			// The SQLite JSON column has NUMERIC affinity; bind scalar numbers
+			// as bytes so SQLite does not round their JSON text to a REAL.
+			// Prefix whitespace so text like "3456" is not mistaken for JSONB
+			// by SQLite's JSON functions when it is stored as a BLOB.
+			value = append([]byte{'\n'}, encoded...)
+		}
+		if err = row.Updates(map[string]any{"labels": value, "update_at": time.Now().UTC()}).Error; err != nil || !verifyNumbers {
+			return err
+		}
+		// MySQL's JSON parser and formatter can round differently from Go.
+		// Verify under the existing row lock; returning an error rolls back
+		// both the labels and their write timestamp.
+		var raw []byte
+		if err = read.Row().Scan(&raw); err != nil {
+			return err
+		}
+		var stored any
+		if err = decodeLabels(raw, &stored); err != nil {
+			return err
+		}
+		stored, err = mapLabelNumbers(stored, mysqlLabelNumber)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(labels, stored) {
+			return fmt.Errorf("%w: MySQL JSON rounded a number", ErrInvalidLabelsPatch)
+		}
+		return nil
+	})
 }
 
 // ModifyItem modify an item in MySQL.
@@ -1059,8 +1162,12 @@ func (d *SQLDatabase) GetUser(ctx context.Context, userId string) (User, error) 
 	defer result.Close()
 	if result.Next() {
 		var user User
-		if err = d.gormDB.ScanRows(result, &user); err != nil {
+		var labels []byte
+		if err = result.Scan(&user.UserId, &labels, &user.Comment, &user.UpdateAt); err != nil {
 			return User{}, errors.WithStack(err)
+		}
+		if err = decodeStoredLabels(labels, &user.Labels); err != nil {
+			return User{}, err
 		}
 		return user, nil
 	}

@@ -40,6 +40,8 @@ func TestNoDatabase(t *testing.T) {
 	err = database.Purge()
 	assert.ErrorIs(t, err, storage.ErrNoDatabase)
 
+	assert.ErrorIs(t, database.PatchUserLabels(ctx, "", LabelsPatch{}), storage.ErrNoDatabase)
+	assert.ErrorIs(t, database.PatchItemLabels(ctx, "", LabelsPatch{}), storage.ErrNoDatabase)
 	err = database.BatchInsertItems(ctx, nil)
 	assert.ErrorIs(t, err, storage.ErrNoDatabase)
 	_, err = database.BatchGetItems(ctx, nil, GetOptions{})
