@@ -28,8 +28,6 @@ import (
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -227,15 +225,10 @@ func (p *ProxyServer) SearchItems(ctx context.Context, in *protocol.SearchItemsR
 }
 
 func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemRequest) (*protocol.ModifyItemResponse, error) {
-	if in.GetPatch() == nil {
-		return nil, status.Error(codes.InvalidArgument, "missing patch")
-	}
 	var labels any
-	mergeLabels := in.Patch.Merge && in.Patch.Labels != nil
-	if mergeLabels {
-		labels = json.RawMessage(in.Patch.Labels)
-	} else if in.Patch.Labels != nil {
-		if err := json.Unmarshal(in.Patch.Labels, &labels); err != nil {
+	if in.Patch.Labels != nil {
+		err := json.Unmarshal(in.Patch.Labels, &labels)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -251,9 +244,6 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 		Comment:    in.Patch.Comment,
 		Timestamp:  timestamp,
 	})
-	if mergeLabels {
-		err = labelsPatchServerError(err)
-	}
 	return &protocol.ModifyItemResponse{}, err
 }
 
@@ -347,15 +337,10 @@ func (p *ProxyServer) GetUser(ctx context.Context, in *protocol.GetUserRequest) 
 }
 
 func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserRequest) (*protocol.ModifyUserResponse, error) {
-	if in.GetPatch() == nil {
-		return nil, status.Error(codes.InvalidArgument, "missing patch")
-	}
 	var labels any
-	mergeLabels := in.Patch.Merge && in.Patch.Labels != nil
-	if mergeLabels {
-		labels = json.RawMessage(in.Patch.Labels)
-	} else if in.Patch.Labels != nil {
-		if err := json.Unmarshal(in.Patch.Labels, &labels); err != nil {
+	if in.Patch.Labels != nil {
+		err := json.Unmarshal(in.Patch.Labels, &labels)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -364,9 +349,6 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 		Labels:  labels,
 		Comment: in.Patch.Comment,
 	})
-	if mergeLabels {
-		err = labelsPatchServerError(err)
-	}
 	return &protocol.ModifyUserResponse{}, err
 }
 
@@ -607,18 +589,6 @@ func (p *ProxyServer) GetLatestItems(ctx context.Context, in *protocol.GetLatest
 	return &protocol.GetLatestItemsResponse{Items: pbItems}, nil
 }
 
-func labelsPatchServerError(err error) error {
-	switch {
-	case errors.Is(err, storage.ErrNotFound):
-		return status.Error(codes.NotFound, err.Error())
-	case errors.Is(err, ErrInvalidLabelsPatch):
-		return status.Error(codes.InvalidArgument, err.Error())
-	case errors.Is(err, ErrLabelsConflict):
-		return status.Error(codes.Aborted, err.Error())
-	}
-	return err
-}
-
 type ProxyClient struct {
 	protocol.DataStoreClient
 }
@@ -726,7 +696,7 @@ func (p ProxyClient) GetItem(ctx context.Context, itemId string) (Item, error) {
 		return Item{}, fmt.Errorf("item %s %w", itemId, storage.ErrNotFound)
 	}
 	var labels any
-	if err = decodeStoredLabels(resp.Item.Labels, &labels); err != nil {
+	if err = json.Unmarshal(resp.Item.Labels, &labels); err != nil {
 		return Item{}, err
 	}
 	return Item{
@@ -795,9 +765,7 @@ func (p ProxyClient) GetLatestItems(ctx context.Context, n int, categories []str
 
 func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
 	var labels []byte
-	if raw, ok := patch.Labels.(json.RawMessage); patch.Merge && ok && len(raw) > 0 {
-		labels = raw
-	} else if patch.Labels != nil {
+	if patch.Labels != nil {
 		var err error
 		labels, err = json.Marshal(patch.Labels)
 		if err != nil {
@@ -901,7 +869,7 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 		return User{}, fmt.Errorf("user %s %w", userId, storage.ErrNotFound)
 	}
 	var labels any
-	if err = decodeStoredLabels(resp.User.Labels, &labels); err != nil {
+	if err = json.Unmarshal(resp.User.Labels, &labels); err != nil {
 		return User{}, err
 	}
 	return User{
@@ -914,9 +882,7 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 
 func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
 	var labels []byte
-	if raw, ok := patch.Labels.(json.RawMessage); patch.Merge && ok && len(raw) > 0 {
-		labels = raw
-	} else if patch.Labels != nil {
+	if patch.Labels != nil {
 		var err error
 		labels, err = json.Marshal(patch.Labels)
 		if err != nil {
