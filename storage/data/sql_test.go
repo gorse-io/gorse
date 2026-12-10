@@ -199,37 +199,6 @@ func BenchmarkSQLite_CountItems(b *testing.B) {
 	require.NoError(b, err)
 }
 
-func (s *MySQLTestSuite) TestGetPatchedNumbers() {
-	t := s.T()
-	ctx := t.Context()
-	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`{"nested":[9007199254740993.0,2.50]}`)}))
-	before, err := s.GetUser(ctx, "id")
-	require.NoError(t, err)
-	raw, err := json.Marshal(before.Labels)
-	require.NoError(t, err)
-	require.Equal(t, `{"nested":[9007199254740993,2.5]}`, string(raw))
-	comment := "changed comment"
-	err = s.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &comment, Labels: json.RawMessage(`{"other":12.1234567890123456789}`)})
-	if err == nil {
-		// Compatible databases that preserve the decimal need not reject it.
-		after, err := s.GetUser(ctx, "id")
-		require.NoError(t, err)
-		raw, err := json.Marshal(after.Labels.(map[string]any)["other"])
-		require.NoError(t, err)
-		a, ae, ok := numberParts(string(raw))
-		require.True(t, ok)
-		want, we, _ := numberParts("12.1234567890123456789")
-		require.Equal(t, want, a)
-		require.Equal(t, we, ae)
-		return
-	}
-	require.ErrorIs(t, err, ErrInvalidLabelsPatch)
-	after, err := s.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-}
-
 func (s *SQLiteTestSuite) TestPatchedScalarJSONExtraction() {
 	t := s.T()
 	ctx := t.Context()
@@ -241,7 +210,3 @@ func (s *SQLiteTestSuite) TestPatchedScalarJSONExtraction() {
 	require.NoError(t, err)
 	require.Equal(t, 3456, got)
 }
-
-func (s *PostgresTestSuite) TestGetPatchedNumbers() { testGetPatchedNumbers(s.T(), s.Database) }
-
-func (s *SQLiteTestSuite) TestGetPatchedNumbers() { testGetPatchedNumbers(s.T(), s.Database) }

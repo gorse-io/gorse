@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"reflect"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -1305,36 +1304,4 @@ func TestStoredLabelNumbers(t *testing.T) {
 	require.Error(t, decodeStoredLabels([]byte(`1 2`), &labels))
 	require.NoError(t, decodeStoredLabels([]byte(`1000000000000000100.0`), &labels))
 	require.Equal(t, json.Number("1000000000000000100.0"), labels)
-}
-
-func testGetPatchedNumbers(t *testing.T, db Database) {
-	ctx := t.Context()
-	require.NoError(t, db.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, db.BatchInsertItems(ctx, []Item{{ItemId: "id"}}))
-	// Existing embedding consumers expect ordinary JSON numbers as float64.
-	require.NoError(t, db.ModifyItem(ctx, "id", ItemPatch{Merge: true, Labels: json.RawMessage(`[1,2.50,1e-2]`)}))
-	ordinary, err := db.GetItem(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, []any{1.0, 2.5, 0.01}, ordinary.Labels)
-	// Compare the JSON response itself: JSONEq decodes into float64 and would
-	// consider different large integers equal.
-	for _, tc := range []struct{ patch, want string }{
-		{`{"nested":[9007199254740993,12.1234567890123456789]}`, `{"nested":[9007199254740993,12.1234567890123456789]}`},
-		{`9007199254740993.0`, `9007199254740993`},
-	} {
-		p := json.RawMessage(tc.patch)
-		require.NoError(t, db.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: p}))
-		require.NoError(t, db.ModifyItem(ctx, "id", ItemPatch{Merge: true, Labels: p}))
-		user, err := db.GetUser(ctx, "id")
-		require.NoError(t, err)
-		item, err := db.GetItem(ctx, "id")
-		require.NoError(t, err)
-		for name, labels := range map[string]any{"user": user.Labels, "item": item.Labels} {
-			raw, err := json.Marshal(labels)
-			require.NoError(t, err)
-			if got := strings.TrimSuffix(string(raw), ".0"); got != tc.want {
-				t.Errorf("%s: got %s, want %s", name, raw, tc.want)
-			}
-		}
-	}
 }

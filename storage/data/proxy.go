@@ -230,16 +230,20 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 	if in.GetPatch() == nil {
 		return nil, status.Error(codes.InvalidArgument, "missing patch")
 	}
-	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge)
-	if err != nil {
-		return nil, err
+	var labels any
+	mergeLabels := in.Patch.Merge && in.Patch.Labels != nil
+	if mergeLabels {
+		labels = json.RawMessage(in.Patch.Labels)
+	} else if in.Patch.Labels != nil {
+		if err := json.Unmarshal(in.Patch.Labels, &labels); err != nil {
+			return nil, err
+		}
 	}
 	var timestamp *time.Time
 	if in.Patch.Timestamp != nil {
 		timestamp = new(in.Patch.Timestamp.AsTime())
 	}
-	mergeLabels := in.Patch.Merge && labels != nil
-	err = p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
+	err := p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
 		Merge:      in.Patch.Merge,
 		IsHidden:   in.Patch.IsHidden,
 		Categories: in.Patch.Categories,
@@ -346,12 +350,16 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 	if in.GetPatch() == nil {
 		return nil, status.Error(codes.InvalidArgument, "missing patch")
 	}
-	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge)
-	if err != nil {
-		return nil, err
+	var labels any
+	mergeLabels := in.Patch.Merge && in.Patch.Labels != nil
+	if mergeLabels {
+		labels = json.RawMessage(in.Patch.Labels)
+	} else if in.Patch.Labels != nil {
+		if err := json.Unmarshal(in.Patch.Labels, &labels); err != nil {
+			return nil, err
+		}
 	}
-	mergeLabels := in.Patch.Merge && labels != nil
-	err = p.database.ModifyUser(ctx, in.UserId, UserPatch{
+	err := p.database.ModifyUser(ctx, in.UserId, UserPatch{
 		Merge:   in.Patch.Merge,
 		Labels:  labels,
 		Comment: in.Patch.Comment,
@@ -599,19 +607,6 @@ func (p *ProxyServer) GetLatestItems(ctx context.Context, in *protocol.GetLatest
 	return &protocol.GetLatestItemsResponse{Items: pbItems}, nil
 }
 
-func decodePatchLabels(raw []byte, merge bool) (any, error) {
-	if raw == nil {
-		return nil, nil
-	}
-	if merge {
-		// The backend needs the JSON value, including explicit null and exact numbers.
-		return json.RawMessage(raw), nil
-	}
-	var labels any
-	err := json.Unmarshal(raw, &labels)
-	return labels, err
-}
-
 func labelsPatchServerError(err error) error {
 	switch {
 	case errors.Is(err, storage.ErrNotFound):
@@ -632,25 +627,6 @@ func NewProxyClient(conn *grpc.ClientConn) *ProxyClient {
 	return &ProxyClient{
 		DataStoreClient: protocol.NewDataStoreClient(conn),
 	}
-}
-
-func encodePatchLabels(labels any, merge bool) ([]byte, error) {
-	if labels == nil {
-		return nil, nil
-	}
-	if raw, ok := labels.(json.RawMessage); merge && ok && raw != nil {
-		// Keep the HTTP value verbatim. HTML escaping can expand a valid request
-		// beyond the gRPC message limit, and zero-length bytes mean omitted.
-		if len(raw) == 0 {
-			return nil, fmt.Errorf("%w: empty label value", ErrInvalidLabelsPatch)
-		}
-		return raw, nil
-	}
-	raw, err := json.Marshal(labels)
-	if err != nil && merge {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
-	}
-	return raw, err
 }
 
 func (p ProxyClient) Init() error {
@@ -818,15 +794,21 @@ func (p ProxyClient) GetLatestItems(ctx context.Context, n int, categories []str
 }
 
 func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
-	labels, err := encodePatchLabels(patch.Labels, patch.Merge)
-	if err != nil {
-		return err
+	var labels []byte
+	if raw, ok := patch.Labels.(json.RawMessage); patch.Merge && ok && len(raw) > 0 {
+		labels = raw
+	} else if patch.Labels != nil {
+		var err error
+		labels, err = json.Marshal(patch.Labels)
+		if err != nil {
+			return err
+		}
 	}
 	var timestamp *timestamppb.Timestamp
 	if patch.Timestamp != nil {
 		timestamp = timestamppb.New(*patch.Timestamp)
 	}
-	_, err = p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
+	_, err := p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
 		ItemId: itemId,
 		Patch: &protocol.ItemPatch{
 			Merge:      patch.Merge,
@@ -931,11 +913,17 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 }
 
 func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
-	labels, err := encodePatchLabels(patch.Labels, patch.Merge)
-	if err != nil {
-		return err
+	var labels []byte
+	if raw, ok := patch.Labels.(json.RawMessage); patch.Merge && ok && len(raw) > 0 {
+		labels = raw
+	} else if patch.Labels != nil {
+		var err error
+		labels, err = json.Marshal(patch.Labels)
+		if err != nil {
+			return err
+		}
 	}
-	_, err = p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
+	_, err := p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
 		UserId: userId,
 		Patch: &protocol.UserPatch{
 			Merge:   patch.Merge,
