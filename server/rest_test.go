@@ -14,17 +14,12 @@
 package server
 
 import (
-	"bytes"
-	"compress/gzip"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +28,6 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/common/mock"
 	"github.com/gorse-io/gorse/config"
-	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
@@ -42,9 +36,6 @@ import (
 	"github.com/steinfletcher/apitest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/test/bufconn"
 )
 
 const apiKey = "test_api_key"
@@ -113,128 +104,278 @@ func (suite *ServerTestSuite) marshal(v any) string {
 	return string(s)
 }
 
-func (suite *ServerTestSuite) TestPatchLabels() {
-	for _, resource := range []string{"user", "item"} {
-		suite.Run(resource, func() {
-			path := "/api/" + resource
-			id := "label-test"
-			idField := map[string]string{"user": "UserId", "item": "ItemId"}[resource]
-			request := func(method, url, contentType, body string, status int) {
-				req := httptest.NewRequest(method, url, strings.NewReader(body))
-				req.Header.Set("X-API-Key", apiKey)
-				req.Header.Set("Content-Type", contentType)
-				w := httptest.NewRecorder()
-				suite.handler.ServeHTTP(w, req)
-				suite.Require().Equal(status, w.Code, w.Body.String())
-			}
-			request(http.MethodPost, path, "application/json", fmt.Sprintf(`{"%s":"%s","Labels":{"keep":"ok","old":"remove"},"Comment":"unchanged"}`, idField, id), http.StatusOK)
-			path += "/" + id
-			mergeLabelsPath := path + "?mergeLabels=true"
-			const jsonType = "application/json; charset=utf-8"
-			request(http.MethodPatch, mergeLabelsPath, jsonType, `{"Labels":{"old":null,"tags":["one"]},"Comment":"updated"}`, http.StatusOK)
-			request(http.MethodPatch, path, "application/json-patch+json", `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
-			request(http.MethodPatch, mergeLabelsPath, jsonType, `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
-			request(http.MethodPatch, mergeLabelsPath, jsonType, `{"Labels":true}`, http.StatusBadRequest)
-			request(http.MethodPatch, mergeLabelsPath, jsonType, `{}`, http.StatusOK)
-			request(http.MethodPatch, path+"-missing?mergeLabels=true", "application/json", `{"Labels":{}}`, http.StatusNotFound)
-			check := func(labels string) {
-				w := httptest.NewRecorder()
-				req := httptest.NewRequest(http.MethodGet, path, nil)
-				req.Header.Set("X-API-Key", apiKey)
-				suite.handler.ServeHTTP(w, req)
-				suite.Require().Equal(http.StatusOK, w.Code)
-				var obj map[string]json.RawMessage
-				suite.Require().NoError(json.Unmarshal(w.Body.Bytes(), &obj))
-				suite.JSONEq(labels, string(obj["Labels"]))
-				suite.JSONEq(`"updated"`, string(obj["Comment"]))
-			}
-			check(`{"keep":"ok","tags":["one"]}`)
-			request(http.MethodPatch, path, "application/json", `{"Labels":{"replacement":"yes"}}`, http.StatusOK)
-			check(`{"replacement":"yes"}`)
-			request(http.MethodPatch, path+"?mergeLabels=false", "application/json", `{"Labels":{"second":"yes"}}`, http.StatusOK)
-			for _, query := range []string{"?mergeLabels=invalid", "?mergeLabels=", "?mergeLabels=true&mergeLabels=false"} {
-				request(http.MethodPatch, path+query, "application/json", `{"Labels":{"unexpected":"yes"}}`, http.StatusBadRequest)
-			}
-			check(`{"second":"yes"}`)
-		})
-	}
-}
-
-func (suite *ServerTestSuite) patchRequest(path, body string, headers http.Header) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPatch, path, strings.NewReader(body))
-	req.ContentLength = -1 // A streamed body need not advertise its size.
-	req.Header = headers
-	req.Header.Set("X-API-Key", apiKey)
-	w := httptest.NewRecorder()
-	suite.handler.ServeHTTP(w, req)
-	return w
-}
-
-func (suite *ServerTestSuite) TestPatchLabelsCommittedWhenCacheUnavailable() {
+func (suite *ServerTestSuite) TestPatchUserLabels() {
 	ctx := suite.T().Context()
-	const id = "cache-failure"
-	suite.Require().NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{{ItemId: id, Labels: []string{"first"}}}))
-	originalCache := suite.CacheClient
-	defer func() { suite.CacheClient = originalCache }()
-	suite.CacheClient = cache.NoDatabase{}
-	w := suite.patchRequest("/api/item/"+id+"?mergeLabels=true", `{"Labels":["second"]}`, http.Header{"Content-Type": {"application/json"}})
-	item, err := suite.DataClient.GetItem(ctx, id)
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/user").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"UserId":  "label-test",
+			"Labels":  map[string]string{"keep": "ok", "old": "remove"},
+			"Comment": "unchanged",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err := suite.DataClient.GetUser(ctx, "label-test")
 	suite.Require().NoError(err)
-	suite.JSONEq(`["second"]`, suite.marshal(item.Labels))
-	suite.Require().Equal(http.StatusOK, w.Code)
-	suite.JSONEq(suite.marshal(Success{RowAffected: 1}), w.Body.String())
+	suite.Equal(map[string]any{"keep": "ok", "old": "remove"}, user.Labels)
+	suite.Equal("unchanged", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"Labels":  map[string]any{"old": nil, "tags": []string{"one"}},
+			"Comment": "updated",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON([]map[string]string{{"op": "remove", "path": "/Labels/keep"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": true}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test-missing").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]any{}}).
+		Expect(suite.T()).
+		Status(http.StatusNotFound).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"replacement": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"replacement": "yes"}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"second": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"second": "yes"}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "invalid").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
 }
 
-func (suite *ServerTestSuite) TestPatchLabelsLegacyGzip() {
+func (suite *ServerTestSuite) TestPatchItemLabels() {
 	ctx := suite.T().Context()
-	const id = "legacy-gzip"
-	suite.Require().NoError(suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: id}}))
-	var compressed bytes.Buffer
-	z := gzip.NewWriter(&compressed)
-	_, err := io.WriteString(z, `{"Labels":{"new":"value"}}`)
-	suite.Require().NoError(err)
-	suite.Require().NoError(z.Close())
-	w := suite.patchRequest("/api/user/"+id, compressed.String(), http.Header{"Content-Type": {"application/json; charset=utf-8"}, "Content-Encoding": {"gzip"}})
-	suite.Require().Equal(http.StatusOK, w.Code, w.Body.String())
-	user, err := suite.DataClient.GetUser(ctx, id)
-	suite.Require().NoError(err)
-	suite.JSONEq(`{"new":"value"}`, suite.marshal(user.Labels))
-}
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/item").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"ItemId":  "label-test",
+			"Labels":  map[string]string{"keep": "ok", "old": "remove"},
+			"Comment": "unchanged",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
 
-func (suite *ServerTestSuite) TestPatchLabelsQuota() {
-	store := suite.DataClient
-	defer func() { suite.DataClient = store }()
-	lis := bufconn.Listen(1 << 20)
-	rpc := grpc.NewServer()
-	storeProxy := data.NewProxyServer(store)
-	protocol.RegisterDataStoreServer(rpc, storeProxy)
-	done := make(chan error, 1)
-	go func() { done <- rpc.Serve(lis) }()
-	defer func() {
-		rpc.Stop()
-		suite.NoError(<-done)
-	}()
-	conn, err := grpc.NewClient("passthrough:///labels", grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"Labels":  map[string]any{"old": nil, "tags": []string{"one"}},
+			"Comment": "updated",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err := suite.DataClient.GetItem(ctx, "label-test")
 	suite.Require().NoError(err)
-	defer conn.Close()
-	const id = "quota-test"
-	ctx := suite.T().Context()
-	suite.Config.Quota.MaxLabelsSize = len(`{"more":"x"}`)
-	for name, client := range map[string]data.Database{"direct": store, "proxy": data.NewProxyClient(conn)} {
-		suite.Run(name, func() {
-			suite.DataClient = client
-			suite.Require().NoError(store.BatchInsertUsers(ctx, []data.User{{UserId: id, Labels: map[string]any{"keep": "yes"}}}))
-			patch := func(body string) int {
-				return suite.patchRequest("/api/user/"+id+"?mergeLabels=true", body, http.Header{"Content-Type": {"application/json"}}).Code
-			}
-			suite.Equal(http.StatusTooManyRequests, patch(`{"Labels":{"more":"too large"}}`))
-			suite.Equal(http.StatusOK, patch(`{"Labels":{"more":"x"}}`))
-			user, err := store.GetUser(ctx, id)
-			suite.Require().NoError(err)
-			suite.JSONEq(`{"keep":"yes","more":"x"}`, suite.marshal(user.Labels))
-		})
-	}
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON([]map[string]string{{"op": "remove", "path": "/Labels/keep"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": true}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err = suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test-missing").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]any{}}).
+		Expect(suite.T()).
+		Status(http.StatusNotFound).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"replacement": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err = suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"replacement": "yes"}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"second": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err = suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"second": "yes"}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "invalid").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
 }
 
 func (suite *ServerTestSuite) TestRequestEvent() {

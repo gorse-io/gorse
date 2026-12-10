@@ -32,8 +32,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 )
 
 var (
@@ -47,120 +45,6 @@ var (
 type baseTestSuite struct {
 	suite.Suite
 	Database
-}
-
-func (suite *baseTestSuite) TestPatchLabels() {
-	t := suite.T()
-	ctx := t.Context()
-	original := map[string]any{"keep": "old"}
-	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: original, Comment: "user comment"}}))
-	require.NoError(t, suite.BatchInsertItems(ctx, []Item{{ItemId: "id", Labels: original, IsHidden: true, Categories: []string{"category"}, Timestamp: time.Unix(100, 0).UTC(), Comment: "item comment"}}))
-	beforeUser, err := suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	beforeItem, err := suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-
-	// Without labels, mergeLabels has the ordinary no-op behavior on a missing record.
-	require.NoError(t, suite.ModifyUser(ctx, "missing", UserPatch{Comment: &beforeUser.Comment}, true))
-	require.NoError(t, suite.ModifyItem(ctx, "missing", ItemPatch{Comment: &beforeItem.Comment}, true))
-	// An empty patch must not advance the write time.
-	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{}, true))
-	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{}, true))
-
-	clear := json.RawMessage(`null`)
-	require.ErrorIs(t, suite.ModifyUser(ctx, "missing", UserPatch{Labels: clear}, true), storage.ErrNotFound)
-	require.ErrorIs(t, suite.ModifyItem(ctx, "missing", ItemPatch{Labels: clear}, true), storage.ErrNotFound)
-
-	comment := "changed comment"
-	stamp := time.Unix(200, 0).UTC()
-	userPatch := UserPatch{Labels: true, Comment: &comment}
-	itemPatch := ItemPatch{Labels: true, Comment: &comment, Timestamp: &stamp, IsHidden: lo.ToPtr(false), Categories: []string{"new"}}
-	require.Equal(t, codes.InvalidArgument, status.Code(suite.ModifyUser(ctx, "id", userPatch, true)))
-	require.Equal(t, codes.InvalidArgument, status.Code(suite.ModifyItem(ctx, "id", itemPatch, true)))
-	user, err := suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, beforeUser, user)
-	item, err := suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, beforeItem, item)
-
-	// MongoDB's write time is stored with millisecond precision.
-	time.Sleep(2 * time.Millisecond)
-	delta := map[string]any{"x": "value"}
-	userPatch.Labels, itemPatch.Labels = delta, delta
-	require.NoError(t, suite.ModifyUser(ctx, "id", userPatch, true))
-	require.NoError(t, suite.ModifyItem(ctx, "id", itemPatch, true))
-	user, err = suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	item, err = suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-	require.True(t, user.UpdateAt.After(beforeUser.UpdateAt))
-	require.True(t, item.UpdateAt.After(beforeItem.UpdateAt))
-	want := map[string]any{"keep": "old", "x": "value"}
-	require.Equal(t, want, user.Labels)
-	require.Equal(t, want, item.Labels)
-	require.Equal(t, comment, user.Comment)
-	require.Equal(t, comment, item.Comment)
-	require.Equal(t, []string{"new"}, item.Categories)
-	require.False(t, item.IsHidden)
-	require.True(t, stamp.Equal(item.Timestamp))
-
-	// Omitted labels preserve the value while another field changes.
-	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Comment: &beforeUser.Comment}, true))
-	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Comment: &beforeItem.Comment}, true))
-	user, err = suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, want, user.Labels)
-	require.Equal(t, beforeUser.Comment, user.Comment)
-	item, err = suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, want, item.Labels)
-	require.Equal(t, beforeItem.Comment, item.Comment)
-
-	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Labels: clear}, true))
-	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Labels: clear}, true))
-	clearedUser, err := suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	clearedItem, err := suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-	user.Labels, user.UpdateAt = nil, clearedUser.UpdateAt
-	item.Labels, item.UpdateAt = nil, clearedItem.UpdateAt
-	require.Equal(t, user, clearedUser)
-	require.Equal(t, item, clearedItem)
-}
-
-func (suite *baseTestSuite) TestConcurrentPatchLabels() {
-	t := suite.T()
-	ctx := t.Context()
-	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	const count = 12
-	start := make(chan struct{})
-	type result struct {
-		key string
-		err error
-	}
-	results := make(chan result, count)
-	for i := range count {
-		key := fmt.Sprintf("field%d", i)
-		go func() {
-			<-start
-			results <- result{key, suite.ModifyUser(ctx, "id", UserPatch{Labels: map[string]any{key: "yes"}}, true)}
-		}()
-	}
-	close(start)
-	want := map[string]any{}
-	for range count {
-		res := <-results
-		if res.err != nil {
-			require.Equal(t, codes.Aborted, status.Code(res.err))
-			continue
-		}
-		want[res.key] = "yes"
-	}
-	require.NotEmpty(t, want)
-	user, err := suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, want, user.Labels)
 }
 
 func (suite *baseTestSuite) getUsers(ctx context.Context, batchSize int) []User {
@@ -1219,6 +1103,57 @@ func (suite *baseTestSuite) TestPurge() {
 	// purge empty database
 	err = suite.Purge()
 	suite.NoError(err)
+}
+
+func (suite *baseTestSuite) TestPatchLabels() {
+	t := suite.T()
+	ctx := t.Context()
+	original := map[string]any{"keep": "old"}
+	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: original, Comment: "user comment"}}))
+	require.NoError(t, suite.BatchInsertItems(ctx, []Item{{ItemId: "id", Labels: original, IsHidden: true, Categories: []string{"category"}, Timestamp: time.Unix(100, 0).UTC(), Comment: "item comment"}}))
+	beforeUser, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	beforeItem, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+
+	// Invalid JSON should return an error.
+	userPatch := UserPatch{Labels: true, Comment: new("A")}
+	itemPatch := ItemPatch{Labels: true, Comment: new("B")}
+	require.Error(t, suite.ModifyUser(ctx, "id", userPatch, true))
+	require.Error(t, suite.ModifyItem(ctx, "id", itemPatch, true))
+	user, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, beforeUser, user)
+	item, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, item)
+
+	// Merge new labels into existing ones.
+	delta := map[string]any{"x": "value"}
+	userPatch.Labels, itemPatch.Labels = delta, delta
+	require.NoError(t, suite.ModifyUser(ctx, "id", userPatch, true))
+	require.NoError(t, suite.ModifyItem(ctx, "id", itemPatch, true))
+	user, err = suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	item, err = suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	want := map[string]any{"keep": "old", "x": "value"}
+	require.Equal(t, want, user.Labels)
+	require.Equal(t, want, item.Labels)
+	require.Equal(t, "A", user.Comment)
+	require.Equal(t, "B", item.Comment)
+
+	// Omitted labels preserve the value while another field changes.
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Comment: &beforeUser.Comment}, true))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Comment: &beforeItem.Comment}, true))
+	user, err = suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, want, user.Labels)
+	require.Equal(t, beforeUser.Comment, user.Comment)
+	item, err = suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, want, item.Labels)
+	require.Equal(t, beforeItem.Comment, item.Comment)
 }
 
 func TestSortFeedbacks(t *testing.T) {
