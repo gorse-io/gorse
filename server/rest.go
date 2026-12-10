@@ -1373,7 +1373,7 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 		BadRequest(resp, errors.New("only Labels may be merged"))
 		return true
 	}
-	err = apply(ctx, delta)
+	err = apply(data.WithLabelsSizeLimit(ctx, s.Config.Quota.MaxLabelsSize), delta)
 	switch {
 	case err == nil:
 		if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(modifyTimeKey, id), time.Now())); err != nil {
@@ -1404,7 +1404,7 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	userId := request.PathParameter("user-id")
 	// modify user
 	if s.handleLabelsPatch(request, response, userId, cache.LastModifyUserTime, func(ctx context.Context, labels any) error {
-		return s.DataClient.ModifyUser(ctx, userId, data.UserPatch{Labels: labels, Merge: true, MaxLabelsSize: s.Config.Quota.MaxLabelsSize})
+		return s.DataClient.ModifyUser(ctx, userId, data.UserPatch{Labels: labels, Merge: true})
 	}) {
 		return
 	}
@@ -1731,7 +1731,7 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 	}
 	itemId := request.PathParameter("item-id")
 	if s.handleLabelsPatch(request, response, itemId, cache.LastModifyItemTime, func(ctx context.Context, labels any) error {
-		return s.DataClient.ModifyItem(ctx, itemId, data.ItemPatch{Labels: labels, Merge: true, MaxLabelsSize: s.Config.Quota.MaxLabelsSize})
+		return s.DataClient.ModifyItem(ctx, itemId, data.ItemPatch{Labels: labels, Merge: true})
 	}) {
 		return
 	}

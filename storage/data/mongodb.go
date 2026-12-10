@@ -470,8 +470,8 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	if patch.Timestamp != nil {
 		update["timestamp"] = patch.Timestamp
 	}
-	if patch.Merge {
-		return db.modifyWithLabelMerge(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Labels, patch.MaxLabelsSize)
+	if patch.Merge && patch.Labels != nil {
+		return db.modifyWithLabelMerge(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Labels, labelsSizeLimit(ctx))
 	}
 	if patch.Labels != nil {
 		update["labels"] = patch.Labels
@@ -710,8 +710,8 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 	if patch.Comment != nil {
 		update["comment"] = patch.Comment
 	}
-	if patch.Merge {
-		return db.modifyWithLabelMerge(ctx, db.UsersTable(), "userid", userId, update, patch.Labels, patch.MaxLabelsSize)
+	if patch.Merge && patch.Labels != nil {
+		return db.modifyWithLabelMerge(ctx, db.UsersTable(), "userid", userId, update, patch.Labels, labelsSizeLimit(ctx))
 	}
 	if patch.Labels != nil {
 		update["labels"] = patch.Labels

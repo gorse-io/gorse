@@ -16,6 +16,7 @@ package data
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -29,6 +30,19 @@ var (
 	ErrLabelsTooLarge     = errors.New("labels size exceeds limit")
 	ErrLabelsConflict     = errors.New("labels patch conflict")
 )
+
+type labelsSizeLimitKey struct{}
+
+// WithLabelsSizeLimit applies the local configuration's quota to a label merge.
+// This value is not part of a patch and is never sent over the wire.
+func WithLabelsSizeLimit(ctx context.Context, limit int) context.Context {
+	return context.WithValue(ctx, labelsSizeLimitKey{}, limit)
+}
+
+func labelsSizeLimit(ctx context.Context) int {
+	limit, _ := ctx.Value(labelsSizeLimitKey{}).(int)
+	return limit
+}
 
 // mergeStoredLabels distinguishes omitted Labels (nil) from an explicit JSON
 // null (json.RawMessage("null")). Decode into a fresh tree so neither caller's

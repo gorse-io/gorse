@@ -931,7 +931,7 @@ func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id s
 // ModifyItem modify an item in MySQL.
 func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
 	// ignore empty patch
-	if !patch.Merge && patch.IsHidden == nil && patch.Categories == nil && patch.Labels == nil && patch.Comment == nil && patch.Timestamp == nil {
+	if patch.IsHidden == nil && patch.Categories == nil && patch.Labels == nil && patch.Comment == nil && patch.Timestamp == nil {
 		log.Logger().Debug("empty item patch")
 		return nil
 	}
@@ -953,8 +953,8 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 	if patch.Timestamp != nil {
 		attributes["time_stamp"] = d.normalizeTimestampForWrite(*patch.Timestamp)
 	}
-	if patch.Merge {
-		return d.modifyWithLabelMerge(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels, patch.MaxLabelsSize)
+	if patch.Merge && patch.Labels != nil {
+		return d.modifyWithLabelMerge(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels, labelsSizeLimit(ctx))
 	}
 	if patch.Labels != nil {
 		text, _ := jsonutil.Marshal(patch.Labels)
@@ -1175,7 +1175,7 @@ func (d *SQLDatabase) GetUser(ctx context.Context, userId string) (User, error) 
 // ModifyUser modify a user in MySQL.
 func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
 	// ignore empty patch
-	if !patch.Merge && patch.Labels == nil && patch.Comment == nil {
+	if patch.Labels == nil && patch.Comment == nil {
 		log.Logger().Debug("empty user patch")
 		return nil
 	}
@@ -1183,8 +1183,8 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 	if patch.Comment != nil {
 		attributes["comment"] = *patch.Comment
 	}
-	if patch.Merge {
-		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels, patch.MaxLabelsSize)
+	if patch.Merge && patch.Labels != nil {
+		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels, labelsSizeLimit(ctx))
 	}
 	if patch.Labels != nil {
 		text, _ := jsonutil.Marshal(patch.Labels)

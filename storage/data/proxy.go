@@ -35,8 +35,10 @@ import (
 
 type ProxyServer struct {
 	protocol.UnimplementedDataStoreServer
-	database Database
-	server   *grpc.Server
+	// LabelsSizeLimit supplies the local storage limit for label merges.
+	LabelsSizeLimit func() int
+	database        Database
+	server          *grpc.Server
 }
 
 func NewProxyServer(database Database) *ProxyServer {
@@ -230,7 +232,7 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 	if in.GetPatch() == nil {
 		return nil, status.Error(codes.InvalidArgument, "missing patch")
 	}
-	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge, in.Patch.MaxLabelsSize)
+	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge)
 	if err != nil {
 		return nil, err
 	}
@@ -238,20 +240,19 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 	if in.Patch.Timestamp != nil {
 		timestamp = new(in.Patch.Timestamp.AsTime())
 	}
-	categories := in.Patch.Categories
-	if in.Patch.Merge && in.Patch.ClearCategories && len(categories) == 0 {
-		categories = []string{}
+	mergeLabels := in.Patch.Merge && labels != nil
+	if mergeLabels && p.LabelsSizeLimit != nil {
+		ctx = WithLabelsSizeLimit(ctx, p.LabelsSizeLimit())
 	}
 	err = p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
-		Merge:         in.Patch.Merge,
-		MaxLabelsSize: int(in.Patch.MaxLabelsSize),
-		IsHidden:      in.Patch.IsHidden,
-		Categories:    categories,
-		Labels:        labels,
-		Comment:       in.Patch.Comment,
-		Timestamp:     timestamp,
+		Merge:      in.Patch.Merge,
+		IsHidden:   in.Patch.IsHidden,
+		Categories: in.Patch.Categories,
+		Labels:     labels,
+		Comment:    in.Patch.Comment,
+		Timestamp:  timestamp,
 	})
-	if in.Patch.Merge {
+	if mergeLabels {
 		err = labelsPatchServerError(err)
 	}
 	return &protocol.ModifyItemResponse{}, err
@@ -350,17 +351,20 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 	if in.GetPatch() == nil {
 		return nil, status.Error(codes.InvalidArgument, "missing patch")
 	}
-	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge, in.Patch.MaxLabelsSize)
+	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge)
 	if err != nil {
 		return nil, err
 	}
+	mergeLabels := in.Patch.Merge && labels != nil
+	if mergeLabels && p.LabelsSizeLimit != nil {
+		ctx = WithLabelsSizeLimit(ctx, p.LabelsSizeLimit())
+	}
 	err = p.database.ModifyUser(ctx, in.UserId, UserPatch{
-		Merge:         in.Patch.Merge,
-		MaxLabelsSize: int(in.Patch.MaxLabelsSize),
-		Labels:        labels,
-		Comment:       in.Patch.Comment,
+		Merge:   in.Patch.Merge,
+		Labels:  labels,
+		Comment: in.Patch.Comment,
 	})
-	if in.Patch.Merge {
+	if mergeLabels {
 		err = labelsPatchServerError(err)
 	}
 	return &protocol.ModifyUserResponse{}, err
@@ -609,14 +613,11 @@ var labelsPatchErrors = [...]struct {
 }{
 	{storage.ErrNotFound, codes.NotFound},
 	{ErrInvalidLabelsPatch, codes.InvalidArgument},
-	{ErrLabelsTooLarge, codes.ResourceExhausted},
+	{ErrLabelsTooLarge, codes.OutOfRange},
 	{ErrLabelsConflict, codes.Aborted},
 }
 
-func decodePatchLabels(raw []byte, merge bool, limit int64) (any, error) {
-	if merge && int64(int(limit)) != limit {
-		return nil, labelsPatchServerError(fmt.Errorf("%w: max_labels_size is out of range", ErrInvalidLabelsPatch))
-	}
+func decodePatchLabels(raw []byte, merge bool) (any, error) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -635,11 +636,7 @@ func labelsPatchServerError(err error) error {
 	}
 	for _, kind := range labelsPatchErrors {
 		if errors.Is(err, kind.err) {
-			st, detailErr := status.New(kind.code, err.Error()).WithDetails(&protocol.LabelsPatchError{})
-			if detailErr != nil {
-				return detailErr
-			}
-			return st.Err()
+			return status.Error(kind.code, err.Error())
 		}
 	}
 	return err
@@ -675,18 +672,10 @@ func encodePatchLabels(labels any, merge bool) ([]byte, error) {
 }
 
 func labelsPatchClientError(err error) error {
-	st, ok := status.FromError(err)
-	if !ok || err == nil {
-		return err
-	}
-	for _, detail := range st.Details() {
-		if _, ok := detail.(*protocol.LabelsPatchError); !ok {
-			continue
-		}
-		for _, kind := range labelsPatchErrors {
-			if st.Code() == kind.code {
-				return fmt.Errorf("%w: %s", kind.err, st.Message())
-			}
+	code := status.Code(err)
+	for _, kind := range labelsPatchErrors {
+		if code == kind.code {
+			return fmt.Errorf("%w: %w", kind.err, err)
 		}
 	}
 	return err
@@ -868,17 +857,15 @@ func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPa
 	_, err = p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
 		ItemId: itemId,
 		Patch: &protocol.ItemPatch{
-			ClearCategories: patch.Merge && patch.Categories != nil && len(patch.Categories) == 0,
-			Merge:           patch.Merge,
-			MaxLabelsSize:   int64(patch.MaxLabelsSize),
-			IsHidden:        patch.IsHidden,
-			Categories:      patch.Categories,
-			Labels:          labels,
-			Comment:         patch.Comment,
-			Timestamp:       timestamp,
+			Merge:      patch.Merge,
+			IsHidden:   patch.IsHidden,
+			Categories: patch.Categories,
+			Labels:     labels,
+			Comment:    patch.Comment,
+			Timestamp:  timestamp,
 		},
 	})
-	if patch.Merge {
+	if patch.Merge && patch.Labels != nil {
 		return labelsPatchClientError(err)
 	}
 	return err
@@ -982,13 +969,12 @@ func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPa
 	_, err = p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
 		UserId: userId,
 		Patch: &protocol.UserPatch{
-			Merge:         patch.Merge,
-			MaxLabelsSize: int64(patch.MaxLabelsSize),
-			Labels:        labels,
-			Comment:       patch.Comment,
+			Merge:   patch.Merge,
+			Labels:  labels,
+			Comment: patch.Comment,
 		},
 	})
-	if patch.Merge {
+	if patch.Merge && patch.Labels != nil {
 		return labelsPatchClientError(err)
 	}
 	return err

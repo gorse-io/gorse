@@ -40,19 +40,20 @@ func TestProxyModifyLabelsDescriptor(t *testing.T) {
 	for _, name := range []protoreflect.Name{"PatchUserLabels", "PatchItemLabels"} {
 		require.Nil(t, methods.ByName(name))
 	}
-	for _, name := range []protoreflect.Name{"PatchLabelsRequest", "PatchLabelsResponse"} {
+	for _, name := range []protoreflect.Name{"PatchLabelsRequest", "PatchLabelsResponse", "LabelsPatchError"} {
 		require.Nil(t, file.Messages().ByName(name))
 	}
 	for _, tc := range []struct {
-		name   protoreflect.Name
-		labels protoreflect.FieldNumber
-	}{{"UserPatch", 1}, {"ItemPatch", 4}} {
+		name          protoreflect.Name
+		labels, merge protoreflect.FieldNumber
+	}{{"UserPatch", 1, 4}, {"ItemPatch", 4, 6}} {
 		fields := file.Messages().ByName(tc.name).Fields()
 		labels := fields.ByName("labels")
 		require.NotNil(t, labels)
 		require.Equal(t, tc.labels, labels.Number())
 		require.Equal(t, protoreflect.BytesKind, labels.Kind())
-		require.Nil(t, fields.ByName("document"))
+		require.Equal(t, int(tc.merge), fields.Len())
+		require.Equal(t, tc.merge, fields.ByName("merge").Number())
 	}
 	var carriers []protoreflect.Name
 	for i := 0; i < methods.Len(); i++ {
@@ -62,27 +63,29 @@ func TestProxyModifyLabelsDescriptor(t *testing.T) {
 			if msg != nil && msg.Fields().ByName("merge") != nil {
 				carriers = append(carriers, method.Name())
 				require.Equal(t, protoreflect.BoolKind, msg.Fields().ByName("merge").Kind())
-				limit := msg.Fields().ByName("max_labels_size")
-				require.NotNil(t, limit)
-				require.Equal(t, protoreflect.Int64Kind, limit.Kind())
 			}
 		}
 	}
 	require.ElementsMatch(t, []protoreflect.Name{"ModifyUser", "ModifyItem"}, carriers)
 }
 
-type labelsPatchTestStore struct {
-	Database
-	patches chan any
+type receivedLabelsPatch struct {
+	patch any
+	limit int
 }
 
-func (s labelsPatchTestStore) ModifyUser(_ context.Context, id string, patch UserPatch) error {
-	s.patches <- patch
+type labelsPatchTestStore struct {
+	Database
+	patches chan receivedLabelsPatch
+}
+
+func (s labelsPatchTestStore) ModifyUser(ctx context.Context, id string, patch UserPatch) error {
+	s.patches <- receivedLabelsPatch{patch, labelsSizeLimit(ctx)}
 	return labelsTestError(id)
 }
 
-func (s labelsPatchTestStore) ModifyItem(_ context.Context, id string, patch ItemPatch) error {
-	s.patches <- patch
+func (s labelsPatchTestStore) ModifyItem(ctx context.Context, id string, patch ItemPatch) error {
+	s.patches <- receivedLabelsPatch{patch, labelsSizeLimit(ctx)}
 	return labelsTestError(id)
 }
 
@@ -98,6 +101,8 @@ func labelsTestError(id string) error {
 		return fmt.Errorf("over limit: %w", ErrLabelsTooLarge)
 	case "conflict":
 		return fmt.Errorf("changed: %w", ErrLabelsConflict)
+	case "grpc-missing":
+		return status.Error(codes.NotFound, "backend resource not found")
 	case "transport-quota":
 		return status.Error(codes.ResourceExhausted, "backend quota")
 	default:
@@ -106,10 +111,13 @@ func labelsTestError(id string) error {
 }
 
 func TestProxyModifyLabels(t *testing.T) {
-	store := labelsPatchTestStore{patches: make(chan any, 1)}
+	store := labelsPatchTestStore{patches: make(chan receivedLabelsPatch, 1)}
 	lis := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
-	protocol.RegisterDataStoreServer(server, NewProxyServer(store))
+	const serverLimit = 1024
+	proxy := NewProxyServer(store)
+	proxy.LabelsSizeLimit = func() int { return serverLimit }
+	protocol.RegisterDataStoreServer(server, proxy)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(lis) }()
 	t.Cleanup(func() {
@@ -129,24 +137,32 @@ func TestProxyModifyLabels(t *testing.T) {
 			categories := []string{"news"}
 			call := func(id string, merge bool, labels, wantLabels any) error {
 				t.Helper()
-				const limit = 98765
+				ctx := WithLabelsSizeLimit(t.Context(), 1) // A client cannot set the server limit.
 				var want any
 				var err error
 				switch entity {
 				case "user":
-					patch := UserPatch{Merge: merge, MaxLabelsSize: limit, Labels: labels, Comment: &comment}
-					err = client.ModifyUser(t.Context(), id, patch)
+					patch := UserPatch{Merge: merge, Labels: labels, Comment: &comment}
+					err = client.ModifyUser(ctx, id, patch)
 					patch.Labels = wantLabels
 					want = patch
 				case "item":
-					patch := ItemPatch{Merge: merge, MaxLabelsSize: limit, Labels: labels, Comment: &comment, Timestamp: &timestamp, IsHidden: new(true), Categories: categories}
-					err = client.ModifyItem(t.Context(), id, patch)
+					patch := ItemPatch{Merge: merge, Labels: labels, Comment: &comment, Timestamp: &timestamp, IsHidden: new(true), Categories: categories}
+					err = client.ModifyItem(ctx, id, patch)
 					patch.Labels = wantLabels
+					if len(categories) == 0 {
+						patch.Categories = nil // Empty repeated fields have no wire presence.
+					}
 					want = patch
 				}
 				select {
 				case got := <-store.patches:
-					require.Equal(t, want, got)
+					require.Equal(t, want, got.patch)
+					if merge && labels != nil {
+						require.Equal(t, serverLimit, got.limit)
+					} else {
+						require.Zero(t, got.limit)
+					}
 				default:
 					t.Fatalf("missing %s patch: %v", entity, err)
 				}
@@ -159,7 +175,7 @@ func TestProxyModifyLabels(t *testing.T) {
 				require.NoError(t, call("ok", true, value, value))
 			}
 			if entity == "item" {
-				// Omission leaves categories alone; an explicit empty slice clears them.
+				// Merge does not change how protobuf encodes empty categories.
 				for _, categories = range [][]string{nil, {}} {
 					require.NoError(t, call("ok", true, exact, exact))
 				}
@@ -172,17 +188,29 @@ func TestProxyModifyLabels(t *testing.T) {
 			for _, tc := range []struct {
 				id   string
 				want error
+				code codes.Code
 			}{
-				{"missing", storage.ErrNotFound}, {"invalid", ErrInvalidLabelsPatch}, {"large", ErrLabelsTooLarge}, {"conflict", ErrLabelsConflict},
+				{"missing", storage.ErrNotFound, codes.NotFound},
+				{"invalid", ErrInvalidLabelsPatch, codes.InvalidArgument},
+				{"large", ErrLabelsTooLarge, codes.OutOfRange},
+				{"conflict", ErrLabelsConflict, codes.Aborted},
 			} {
-				require.ErrorIs(t, call(tc.id, true, exact, exact), tc.want)
+				err := call(tc.id, true, exact, exact)
+				require.ErrorIs(t, err, tc.want)
+				require.Equal(t, tc.code, status.Code(err))
+				require.Empty(t, status.Convert(err).Details())
 			}
 			err := call("transport-quota", true, exact, exact)
 			require.Equal(t, codes.ResourceExhausted, status.Code(err))
 			require.NotErrorIs(t, err, ErrLabelsTooLarge)
-			err = call("missing", false, nil, nil)
-			require.Equal(t, codes.Unknown, status.Code(err))
-			require.NotErrorIs(t, err, storage.ErrNotFound)
+			for _, merge := range []bool{false, true} {
+				err = call("missing", merge, nil, nil)
+				require.Equal(t, codes.Unknown, status.Code(err))
+				require.NotErrorIs(t, err, storage.ErrNotFound)
+				err = call("grpc-missing", merge, nil, nil)
+				require.Equal(t, codes.NotFound, status.Code(err))
+				require.NotErrorIs(t, err, storage.ErrNotFound)
+			}
 		})
 	}
 }

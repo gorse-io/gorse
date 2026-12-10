@@ -94,13 +94,12 @@ type ScoredItem struct {
 // ItemPatch is the modification on an item.
 type ItemPatch struct {
 	// Merge applies RFC 7396 to Labels rather than replacing them.
-	Merge         bool `json:"-"`
-	MaxLabelsSize int  `json:"-"` // limit the merged value; zero disables the limit
-	IsHidden      *bool
-	Categories    []string
-	Timestamp     *time.Time
-	Labels        any
-	Comment       *string
+	Merge      bool `json:"-"`
+	IsHidden   *bool
+	Categories []string
+	Timestamp  *time.Time
+	Labels     any
+	Comment    *string
 }
 
 // User stores meta data about user.
@@ -115,10 +114,9 @@ type User struct {
 // UserPatch is the modification on a user.
 type UserPatch struct {
 	// Merge applies RFC 7396 to Labels rather than replacing them.
-	Merge         bool `json:"-"`
-	MaxLabelsSize int  `json:"-"` // limit the merged value; zero disables the limit
-	Labels        any
-	Comment       *string
+	Merge   bool `json:"-"`
+	Labels  any
+	Comment *string
 }
 
 // FeedbackKey identifies feedback.

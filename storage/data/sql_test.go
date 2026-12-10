@@ -127,6 +127,45 @@ func (suite *SQLiteTestSuite) SetupSuite() {
 	suite.NoError(err)
 }
 
+func (suite *SQLiteTestSuite) TestMergedLabelsSizeLimit() {
+	t := suite.T()
+	ctx := t.Context()
+	original := map[string]any{"keep": "old"}
+	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: original}}))
+	require.NoError(t, suite.BatchInsertItems(ctx, []Item{{ItemId: "id", Labels: original}}))
+	beforeUser, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	beforeItem, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+
+	delta := map[string]any{"x": "value"}
+	const mergedSize = len(`{"keep":"old","x":"value"}`)
+	comment := "changed"
+	userPatch := UserPatch{Merge: true, Labels: delta, Comment: &comment}
+	itemPatch := ItemPatch{Merge: true, Labels: delta, Comment: &comment, Categories: []string{"new"}}
+	// The delta fits, but the merged value is one byte over the limit.
+	limited := WithLabelsSizeLimit(ctx, mergedSize-1)
+	require.ErrorIs(t, suite.ModifyUser(limited, "id", userPatch), ErrLabelsTooLarge)
+	require.ErrorIs(t, suite.ModifyItem(limited, "id", itemPatch), ErrLabelsTooLarge)
+	user, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, beforeUser, user)
+	item, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, beforeItem, item)
+
+	limited = WithLabelsSizeLimit(ctx, mergedSize)
+	require.NoError(t, suite.ModifyUser(limited, "id", userPatch))
+	require.NoError(t, suite.ModifyItem(limited, "id", itemPatch))
+	want := map[string]any{"keep": "old", "x": "value"}
+	user, err = suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, want, user.Labels)
+	item, err = suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, want, item.Labels)
+}
+
 func (suite *SQLiteTestSuite) TearDownSuite() {
 	suite.NoError(suite.Close())
 }

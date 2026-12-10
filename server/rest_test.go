@@ -234,7 +234,9 @@ func (suite *ServerTestSuite) TestPatchLabelsRequestLimits() {
 	defer func() { suite.DataClient = store }()
 	lis := bufconn.Listen(1 << 20)
 	rpc := grpc.NewServer()
-	protocol.RegisterDataStoreServer(rpc, data.NewProxyServer(store))
+	storeProxy := data.NewProxyServer(store)
+	storeProxy.LabelsSizeLimit = func() int { return suite.Config.Quota.MaxLabelsSize }
+	protocol.RegisterDataStoreServer(rpc, storeProxy)
 	done := make(chan error, 1)
 	go func() { done <- rpc.Serve(lis) }()
 	defer func() {
@@ -265,6 +267,12 @@ func (suite *ServerTestSuite) TestPatchLabelsRequestLimits() {
 			}
 			suite.Equal(http.StatusOK, patch(id, body))
 			user, err := store.GetUser(ctx, id)
+			suite.Require().NoError(err)
+			suite.JSONEq(`{"key":"accepted"}`, suite.marshal(user.Labels))
+			suite.Config.Quota.MaxLabelsSize = len(`{"key":"accepted"}`)
+			defer func() { suite.Config.Quota.MaxLabelsSize = 0 }()
+			suite.Equal(http.StatusTooManyRequests, patch(id, `{"Labels":{"more":"x"}}`))
+			user, err = store.GetUser(ctx, id)
 			suite.Require().NoError(err)
 			suite.JSONEq(`{"key":"accepted"}`, suite.marshal(user.Labels))
 		})

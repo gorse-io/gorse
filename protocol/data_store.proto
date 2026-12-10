@@ -41,7 +41,6 @@ message UserPatch {
   optional string comment = 2;
   repeated string subscribe = 3;
   bool merge = 4;
-  int64 max_labels_size = 5;
 }
 
 message ItemPatch {
@@ -52,9 +51,6 @@ message ItemPatch {
   bytes labels = 4;
   optional string comment = 5;
   bool merge = 6;
-  int64 max_labels_size = 7;
-  // In merge mode, an empty categories list clears categories only when set.
-  bool clear_categories = 8;
 }
 
 message ScanOptions {
@@ -243,10 +239,6 @@ message GetLatestItemsRequest {
 message GetLatestItemsResponse {
   repeated Item items = 1;
 }
-
-// Marks storage-level patch errors in gRPC status details, distinguishing
-// them from transport failures with the same status code.
-message LabelsPatchError {}
 
 service DataStore {
   rpc Ping(PingRequest) returns (PingResponse) {}

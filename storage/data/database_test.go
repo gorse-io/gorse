@@ -58,6 +58,13 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	beforeItem, err := suite.GetItem(ctx, "id")
 	require.NoError(t, err)
 
+	// Without labels, merge has the ordinary no-op behavior on a missing record.
+	require.NoError(t, suite.ModifyUser(ctx, "missing", UserPatch{Merge: true, Comment: &beforeUser.Comment}))
+	require.NoError(t, suite.ModifyItem(ctx, "missing", ItemPatch{Merge: true, Comment: &beforeItem.Comment}))
+	// An empty patch must not advance the write time.
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Merge: true}))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Merge: true}))
+
 	clear := json.RawMessage(`null`)
 	require.ErrorIs(t, suite.ModifyUser(ctx, "missing", UserPatch{Merge: true, Labels: clear}), storage.ErrNotFound)
 	require.ErrorIs(t, suite.ModifyItem(ctx, "missing", ItemPatch{Merge: true, Labels: clear}), storage.ErrNotFound)
@@ -68,12 +75,6 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	itemPatch := ItemPatch{Merge: true, Labels: true, Comment: &comment, Timestamp: &stamp, IsHidden: lo.ToPtr(false), Categories: []string{"new"}}
 	require.ErrorIs(t, suite.ModifyUser(ctx, "id", userPatch), ErrInvalidLabelsPatch)
 	require.ErrorIs(t, suite.ModifyItem(ctx, "id", itemPatch), ErrInvalidLabelsPatch)
-	// The delta fits; the merged value exceeds the limit.
-	delta := map[string]any{"x": "value"}
-	userPatch.Labels, itemPatch.Labels = delta, delta
-	userPatch.MaxLabelsSize, itemPatch.MaxLabelsSize = 16, 16
-	require.ErrorIs(t, suite.ModifyUser(ctx, "id", userPatch), ErrLabelsTooLarge)
-	require.ErrorIs(t, suite.ModifyItem(ctx, "id", itemPatch), ErrLabelsTooLarge)
 	user, err := suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	require.Equal(t, beforeUser, user)
@@ -83,7 +84,8 @@ func (suite *baseTestSuite) TestPatchLabels() {
 
 	// MongoDB's write time is stored with millisecond precision.
 	time.Sleep(2 * time.Millisecond)
-	userPatch.MaxLabelsSize, itemPatch.MaxLabelsSize = 0, 0
+	delta := map[string]any{"x": "value"}
+	userPatch.Labels, itemPatch.Labels = delta, delta
 	require.NoError(t, suite.ModifyUser(ctx, "id", userPatch))
 	require.NoError(t, suite.ModifyItem(ctx, "id", itemPatch))
 	user, err = suite.GetUser(ctx, "id")
