@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"io"
 	"mime"
 	"net/http"
@@ -60,7 +62,6 @@ const (
 	MeasurementsAPITag   = "measurements"
 	DetractedAPITag      = "deprecated"
 	apiDocsPath          = "/apidocs/"
-	labelsPatchNotes     = "With application/json, Labels is replaced as a whole. With application/merge-patch+json, send an object containing Labels to merge its members (null removes a member). Merge patches modify only Labels, accept only identity content encoding, and limit the request body to 3 MiB and the resource ID to 4 KiB."
 )
 
 // RestServer implements a REST-ful API server.
@@ -258,7 +259,6 @@ func (s *RestServer) CreateWebService() {
 	// Modify a user
 	ws.Route(ws.PATCH("/user/{user-id}").To(s.modifyUser).
 		Doc("Modify a user.").
-		Notes(labelsPatchNotes).
 		Metadata(restfulspec.KeyOpenAPITags, []string{UsersAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("user-id", "User ID").DataType("string")).
@@ -310,7 +310,6 @@ func (s *RestServer) CreateWebService() {
 	// Modify an item
 	ws.Route(ws.PATCH("/item/{item-id}").To(s.modifyItem).
 		Doc("Modify an item.").
-		Notes(labelsPatchNotes).
 		Metadata(restfulspec.KeyOpenAPITags, []string{ItemsAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("item-id", "Item ID").DataType("string")).
@@ -1373,7 +1372,7 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 		BadRequest(resp, errors.New("only Labels may be merged"))
 		return true
 	}
-	err = apply(data.WithLabelsSizeLimit(ctx, s.Config.Quota.MaxLabelsSize), delta)
+	err = apply(ctx, delta)
 	switch {
 	case err == nil:
 		if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(modifyTimeKey, id), time.Now())); err != nil {
@@ -1381,13 +1380,11 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 			log.ResponseLogger(resp).Warn("failed to cache modification time after labels patch", zap.Error(err))
 		}
 		Ok(resp, Success{RowAffected: 1})
-	case errors.Is(err, data.ErrInvalidLabelsPatch):
+	case errors.Is(err, data.ErrInvalidLabelsPatch), status.Code(err) == codes.InvalidArgument:
 		BadRequest(resp, err)
-	case errors.Is(err, data.ErrLabelsTooLarge):
-		TooManyRequests(resp, err)
-	case errors.Is(err, storage.ErrNotFound):
+	case errors.Is(err, storage.ErrNotFound), status.Code(err) == codes.NotFound:
 		PageNotFound(resp, err)
-	case errors.Is(err, data.ErrLabelsConflict):
+	case errors.Is(err, data.ErrLabelsConflict), status.Code(err) == codes.Aborted:
 		Error(resp, http.StatusConflict, err)
 	default:
 		InternalServerError(resp, err)

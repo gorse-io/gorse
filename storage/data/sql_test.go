@@ -16,6 +16,7 @@ package data
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -127,45 +128,6 @@ func (suite *SQLiteTestSuite) SetupSuite() {
 	suite.NoError(err)
 }
 
-func (suite *SQLiteTestSuite) TestMergedLabelsSizeLimit() {
-	t := suite.T()
-	ctx := t.Context()
-	original := map[string]any{"keep": "old"}
-	require.NoError(t, suite.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: original}}))
-	require.NoError(t, suite.BatchInsertItems(ctx, []Item{{ItemId: "id", Labels: original}}))
-	beforeUser, err := suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	beforeItem, err := suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-
-	delta := map[string]any{"x": "value"}
-	const mergedSize = len(`{"keep":"old","x":"value"}`)
-	comment := "changed"
-	userPatch := UserPatch{Merge: true, Labels: delta, Comment: &comment}
-	itemPatch := ItemPatch{Merge: true, Labels: delta, Comment: &comment, Categories: []string{"new"}}
-	// The delta fits, but the merged value is one byte over the limit.
-	limited := WithLabelsSizeLimit(ctx, mergedSize-1)
-	require.ErrorIs(t, suite.ModifyUser(limited, "id", userPatch), ErrLabelsTooLarge)
-	require.ErrorIs(t, suite.ModifyItem(limited, "id", itemPatch), ErrLabelsTooLarge)
-	user, err := suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, beforeUser, user)
-	item, err := suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, beforeItem, item)
-
-	limited = WithLabelsSizeLimit(ctx, mergedSize)
-	require.NoError(t, suite.ModifyUser(limited, "id", userPatch))
-	require.NoError(t, suite.ModifyItem(limited, "id", itemPatch))
-	want := map[string]any{"keep": "old", "x": "value"}
-	user, err = suite.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, want, user.Labels)
-	item, err = suite.GetItem(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, want, item.Labels)
-}
-
 func (suite *SQLiteTestSuite) TearDownSuite() {
 	suite.NoError(suite.Close())
 }
@@ -236,3 +198,50 @@ func BenchmarkSQLite_CountItems(b *testing.B) {
 	err = database.Close()
 	require.NoError(b, err)
 }
+
+func (s *MySQLTestSuite) TestGetPatchedNumbers() {
+	t := s.T()
+	ctx := t.Context()
+	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
+	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`{"nested":[9007199254740993.0,2.50]}`)}))
+	before, err := s.GetUser(ctx, "id")
+	require.NoError(t, err)
+	raw, err := json.Marshal(before.Labels)
+	require.NoError(t, err)
+	require.Equal(t, `{"nested":[9007199254740993,2.5]}`, string(raw))
+	comment := "changed comment"
+	err = s.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &comment, Labels: json.RawMessage(`{"other":12.1234567890123456789}`)})
+	if err == nil {
+		// Compatible databases that preserve the decimal need not reject it.
+		after, err := s.GetUser(ctx, "id")
+		require.NoError(t, err)
+		raw, err := json.Marshal(after.Labels.(map[string]any)["other"])
+		require.NoError(t, err)
+		a, ae, ok := numberParts(string(raw))
+		require.True(t, ok)
+		want, we, _ := numberParts("12.1234567890123456789")
+		require.Equal(t, want, a)
+		require.Equal(t, we, ae)
+		return
+	}
+	require.ErrorIs(t, err, ErrInvalidLabelsPatch)
+	after, err := s.GetUser(ctx, "id")
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
+func (s *SQLiteTestSuite) TestPatchedScalarJSONExtraction() {
+	t := s.T()
+	ctx := t.Context()
+	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
+	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`3456`)}))
+	db := s.Database.(*SQLDatabase)
+	var got int
+	err := db.gormDB.Table(db.UsersTable()).Select("json_extract(labels,'$')").Where("user_id = ?", "id").Row().Scan(&got)
+	require.NoError(t, err)
+	require.Equal(t, 3456, got)
+}
+
+func (s *PostgresTestSuite) TestGetPatchedNumbers() { testGetPatchedNumbers(s.T(), s.Database) }
+
+func (s *SQLiteTestSuite) TestGetPatchedNumbers() { testGetPatchedNumbers(s.T(), s.Database) }

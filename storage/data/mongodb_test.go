@@ -138,3 +138,5 @@ func BenchmarkMongo_CountItems(b *testing.B) {
 	err = database.Close()
 	require.NoError(b, err)
 }
+
+func (s *MongoTestSuite) TestGetPatchedNumbers() { testGetPatchedNumbers(s.T(), s.Database) }

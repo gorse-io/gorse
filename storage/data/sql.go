@@ -855,7 +855,7 @@ func mysqlLabelNumber(n json.Number) (any, error) {
 	return json.Number(digits + "e" + strconv.FormatInt(exp, 10)), nil
 }
 
-func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id string, attributes map[string]any, delta any, maxSize int) error {
+func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id string, attributes map[string]any, delta any) error {
 	return d.gormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row := tx.Table(table).Where(clause.Eq{Column: key, Value: id})
 		read := row.Session(&gorm.Session{}).Select("labels")
@@ -875,7 +875,7 @@ func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id s
 			}
 			return err
 		}
-		labels, err := mergeStoredLabels(json.RawMessage(current), delta, maxSize)
+		labels, err := mergeStoredLabels(json.RawMessage(current), delta)
 		if err != nil {
 			return err
 		}
@@ -954,7 +954,7 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 		attributes["time_stamp"] = d.normalizeTimestampForWrite(*patch.Timestamp)
 	}
 	if patch.Merge && patch.Labels != nil {
-		return d.modifyWithLabelMerge(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels, labelsSizeLimit(ctx))
+		return d.modifyWithLabelMerge(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels)
 	}
 	if patch.Labels != nil {
 		text, _ := jsonutil.Marshal(patch.Labels)
@@ -1184,7 +1184,7 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 		attributes["comment"] = *patch.Comment
 	}
 	if patch.Merge && patch.Labels != nil {
-		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels, labelsSizeLimit(ctx))
+		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels)
 	}
 	if patch.Labels != nil {
 		text, _ := jsonutil.Marshal(patch.Labels)

@@ -35,10 +35,8 @@ import (
 
 type ProxyServer struct {
 	protocol.UnimplementedDataStoreServer
-	// LabelsSizeLimit supplies the local storage limit for label merges.
-	LabelsSizeLimit func() int
-	database        Database
-	server          *grpc.Server
+	database Database
+	server   *grpc.Server
 }
 
 func NewProxyServer(database Database) *ProxyServer {
@@ -241,9 +239,6 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 		timestamp = new(in.Patch.Timestamp.AsTime())
 	}
 	mergeLabels := in.Patch.Merge && labels != nil
-	if mergeLabels && p.LabelsSizeLimit != nil {
-		ctx = WithLabelsSizeLimit(ctx, p.LabelsSizeLimit())
-	}
 	err = p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
 		Merge:      in.Patch.Merge,
 		IsHidden:   in.Patch.IsHidden,
@@ -356,9 +351,6 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 		return nil, err
 	}
 	mergeLabels := in.Patch.Merge && labels != nil
-	if mergeLabels && p.LabelsSizeLimit != nil {
-		ctx = WithLabelsSizeLimit(ctx, p.LabelsSizeLimit())
-	}
 	err = p.database.ModifyUser(ctx, in.UserId, UserPatch{
 		Merge:   in.Patch.Merge,
 		Labels:  labels,
@@ -607,16 +599,6 @@ func (p *ProxyServer) GetLatestItems(ctx context.Context, in *protocol.GetLatest
 	return &protocol.GetLatestItemsResponse{Items: pbItems}, nil
 }
 
-var labelsPatchErrors = [...]struct {
-	err  error
-	code codes.Code
-}{
-	{storage.ErrNotFound, codes.NotFound},
-	{ErrInvalidLabelsPatch, codes.InvalidArgument},
-	{ErrLabelsTooLarge, codes.OutOfRange},
-	{ErrLabelsConflict, codes.Aborted},
-}
-
 func decodePatchLabels(raw []byte, merge bool) (any, error) {
 	if raw == nil {
 		return nil, nil
@@ -631,13 +613,13 @@ func decodePatchLabels(raw []byte, merge bool) (any, error) {
 }
 
 func labelsPatchServerError(err error) error {
-	if err == nil {
-		return nil
-	}
-	for _, kind := range labelsPatchErrors {
-		if errors.Is(err, kind.err) {
-			return status.Error(kind.code, err.Error())
-		}
+	switch {
+	case errors.Is(err, storage.ErrNotFound):
+		return status.Error(codes.NotFound, err.Error())
+	case errors.Is(err, ErrInvalidLabelsPatch):
+		return status.Error(codes.InvalidArgument, err.Error())
+	case errors.Is(err, ErrLabelsConflict):
+		return status.Error(codes.Aborted, err.Error())
 	}
 	return err
 }
@@ -669,16 +651,6 @@ func encodePatchLabels(labels any, merge bool) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
 	}
 	return raw, err
-}
-
-func labelsPatchClientError(err error) error {
-	code := status.Code(err)
-	for _, kind := range labelsPatchErrors {
-		if code == kind.code {
-			return fmt.Errorf("%w: %w", kind.err, err)
-		}
-	}
-	return err
 }
 
 func (p ProxyClient) Init() error {
@@ -865,9 +837,6 @@ func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPa
 			Timestamp:  timestamp,
 		},
 	})
-	if patch.Merge && patch.Labels != nil {
-		return labelsPatchClientError(err)
-	}
 	return err
 }
 
@@ -974,9 +943,6 @@ func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPa
 			Comment: patch.Comment,
 		},
 	})
-	if patch.Merge && patch.Labels != nil {
-		return labelsPatchClientError(err)
-	}
 	return err
 }
 

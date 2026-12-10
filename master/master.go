@@ -392,13 +392,7 @@ func (m *Master) Serve() {
 		m.grpcServer = grpc.NewServer(opts...)
 		protocol.RegisterMasterServer(m.grpcServer, m)
 		protocol.RegisterCacheStoreServer(m.grpcServer, cache.NewProxyServer(m.CacheClient))
-		dataProxy := data.NewProxyServer(m.DataClient)
-		dataProxy.LabelsSizeLimit = func() int {
-			m.ConfigMutex.RLock()
-			defer m.ConfigMutex.RUnlock()
-			return m.Config.Quota.MaxLabelsSize
-		}
-		protocol.RegisterDataStoreServer(m.grpcServer, dataProxy)
+		protocol.RegisterDataStoreServer(m.grpcServer, data.NewProxyServer(m.DataClient))
 		protocol.RegisterVectorStoreServer(m.grpcServer, vectors.NewProxyServer(m.VectorClient))
 		if m.blobServer != nil {
 			protocol.RegisterBlobStoreServer(m.grpcServer, m.blobServer)

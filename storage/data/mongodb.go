@@ -407,7 +407,7 @@ func mongoLabelNumber(n json.Number) (any, error) {
 	return nil, fmt.Errorf("%w: number cannot be represented exactly in BSON", ErrInvalidLabelsPatch)
 }
 
-func (db *MongoDB) modifyWithLabelMerge(ctx context.Context, table, key, id string, update bson.M, delta any, maxSize int) error {
+func (db *MongoDB) modifyWithLabelMerge(ctx context.Context, table, key, id string, update bson.M, delta any) error {
 	c := db.client.Database(db.dbName).Collection(table)
 	for range 3 {
 		var row struct {
@@ -433,7 +433,7 @@ func (db *MongoDB) modifyWithLabelMerge(ctx context.Context, table, key, id stri
 			// Raw BSON preserves key order; $literal keeps data out of the expression.
 			filter["$expr"] = bson.M{"$eq": bson.A{"$labels", bson.M{"$literal": row.Labels}}}
 		}
-		labels, err := mergeStoredLabels(unpack(current), delta, maxSize)
+		labels, err := mergeStoredLabels(unpack(current), delta)
 		if err != nil {
 			return err
 		}
@@ -471,7 +471,7 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 		update["timestamp"] = patch.Timestamp
 	}
 	if patch.Merge && patch.Labels != nil {
-		return db.modifyWithLabelMerge(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Labels, labelsSizeLimit(ctx))
+		return db.modifyWithLabelMerge(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Labels)
 	}
 	if patch.Labels != nil {
 		update["labels"] = patch.Labels
@@ -711,7 +711,7 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 		update["comment"] = patch.Comment
 	}
 	if patch.Merge && patch.Labels != nil {
-		return db.modifyWithLabelMerge(ctx, db.UsersTable(), "userid", userId, update, patch.Labels, labelsSizeLimit(ctx))
+		return db.modifyWithLabelMerge(ctx, db.UsersTable(), "userid", userId, update, patch.Labels)
 	}
 	if patch.Labels != nil {
 		update["labels"] = patch.Labels

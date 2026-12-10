@@ -86,3 +86,5 @@ func (suite *ProxyTestSuite) TestPurge() {
 func TestProxy(t *testing.T) {
 	suite.Run(t, new(ProxyTestSuite))
 }
+
+func (s *ProxyTestSuite) TestGetPatchedNumbers() { testGetPatchedNumbers(s.T(), s.Database) }

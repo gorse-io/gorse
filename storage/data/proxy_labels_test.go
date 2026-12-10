@@ -69,23 +69,18 @@ func TestProxyModifyLabelsDescriptor(t *testing.T) {
 	require.ElementsMatch(t, []protoreflect.Name{"ModifyUser", "ModifyItem"}, carriers)
 }
 
-type receivedLabelsPatch struct {
-	patch any
-	limit int
-}
-
 type labelsPatchTestStore struct {
 	Database
-	patches chan receivedLabelsPatch
+	patches chan any
 }
 
 func (s labelsPatchTestStore) ModifyUser(ctx context.Context, id string, patch UserPatch) error {
-	s.patches <- receivedLabelsPatch{patch, labelsSizeLimit(ctx)}
+	s.patches <- patch
 	return labelsTestError(id)
 }
 
 func (s labelsPatchTestStore) ModifyItem(ctx context.Context, id string, patch ItemPatch) error {
-	s.patches <- receivedLabelsPatch{patch, labelsSizeLimit(ctx)}
+	s.patches <- patch
 	return labelsTestError(id)
 }
 
@@ -97,8 +92,6 @@ func labelsTestError(id string) error {
 		return fmt.Errorf("missing record: %w", storage.ErrNotFound)
 	case "invalid":
 		return fmt.Errorf("bad document: %w", ErrInvalidLabelsPatch)
-	case "large":
-		return fmt.Errorf("over limit: %w", ErrLabelsTooLarge)
 	case "conflict":
 		return fmt.Errorf("changed: %w", ErrLabelsConflict)
 	case "grpc-missing":
@@ -111,12 +104,10 @@ func labelsTestError(id string) error {
 }
 
 func TestProxyModifyLabels(t *testing.T) {
-	store := labelsPatchTestStore{patches: make(chan receivedLabelsPatch, 1)}
+	store := labelsPatchTestStore{patches: make(chan any, 1)}
 	lis := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
-	const serverLimit = 1024
 	proxy := NewProxyServer(store)
-	proxy.LabelsSizeLimit = func() int { return serverLimit }
 	protocol.RegisterDataStoreServer(server, proxy)
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(lis) }()
@@ -137,7 +128,7 @@ func TestProxyModifyLabels(t *testing.T) {
 			categories := []string{"news"}
 			call := func(id string, merge bool, labels, wantLabels any) error {
 				t.Helper()
-				ctx := WithLabelsSizeLimit(t.Context(), 1) // A client cannot set the server limit.
+				ctx := t.Context()
 				var want any
 				var err error
 				switch entity {
@@ -157,12 +148,7 @@ func TestProxyModifyLabels(t *testing.T) {
 				}
 				select {
 				case got := <-store.patches:
-					require.Equal(t, want, got.patch)
-					if merge && labels != nil {
-						require.Equal(t, serverLimit, got.limit)
-					} else {
-						require.Zero(t, got.limit)
-					}
+					require.Equal(t, want, got)
 				default:
 					t.Fatalf("missing %s patch: %v", entity, err)
 				}
@@ -186,23 +172,21 @@ func TestProxyModifyLabels(t *testing.T) {
 			require.NoError(t, call("ok", false, replacement, replacement))
 			require.NoError(t, call("ok", false, json.RawMessage(`null`), nil))
 			for _, tc := range []struct {
-				id   string
-				want error
-				code codes.Code
+				id       string
+				localErr error
+				code     codes.Code
 			}{
 				{"missing", storage.ErrNotFound, codes.NotFound},
 				{"invalid", ErrInvalidLabelsPatch, codes.InvalidArgument},
-				{"large", ErrLabelsTooLarge, codes.OutOfRange},
 				{"conflict", ErrLabelsConflict, codes.Aborted},
 			} {
 				err := call(tc.id, true, exact, exact)
-				require.ErrorIs(t, err, tc.want)
+				require.NotErrorIs(t, err, tc.localErr)
 				require.Equal(t, tc.code, status.Code(err))
 				require.Empty(t, status.Convert(err).Details())
 			}
 			err := call("transport-quota", true, exact, exact)
 			require.Equal(t, codes.ResourceExhausted, status.Code(err))
-			require.NotErrorIs(t, err, ErrLabelsTooLarge)
 			for _, merge := range []bool{false, true} {
 				err = call("missing", merge, nil, nil)
 				require.Equal(t, codes.Unknown, status.Code(err))
