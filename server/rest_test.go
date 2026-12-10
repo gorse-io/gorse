@@ -130,11 +130,9 @@ func (suite *ServerTestSuite) TestPatchLabels() {
 			request(http.MethodPost, path, "application/json", fmt.Sprintf(`{"%s":"%s","Labels":{"keep":"ok","old":"remove"},"Comment":"unchanged"}`, idField, id), http.StatusOK)
 			path += "/" + id
 			merge := "application/merge-patch+json; charset=utf-8"
-			ops := "application/json-patch+json"
 			request(http.MethodPatch, path, merge, `{"Labels":{"old":null,"tags":["one"]}}`, http.StatusOK)
-			request(http.MethodPatch, path, ops, `[{"op":"test","path":"/Labels/keep","value":"ok"},{"op":"add","path":"/Labels/tags/-","value":"two"}]`, http.StatusOK)
-			request(http.MethodPatch, path, ops, `[{"op":"remove","path":"/Labels/keep"},{"op":"remove","path":"/Labels/missing"}]`, http.StatusBadRequest)
-			request(http.MethodPatch, path, ops, `[{"op":"replace","path":"/Comment","value":"no"}]`, http.StatusBadRequest)
+			request(http.MethodPatch, path, "application/json-patch+json", `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusUnsupportedMediaType)
+			request(http.MethodPatch, path, merge, `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
 			request(http.MethodPatch, path+"-missing", merge, `{"Labels":{}}`, http.StatusNotFound)
 			suite.Config.Quota.MaxLabelsSize = 10
 			request(http.MethodPatch, path, merge, `{"Labels":{"x":"x"}}`, http.StatusTooManyRequests)
@@ -150,7 +148,7 @@ func (suite *ServerTestSuite) TestPatchLabels() {
 				suite.JSONEq(labels, string(obj["Labels"]))
 				suite.JSONEq(`"unchanged"`, string(obj["Comment"]))
 			}
-			check(`{"keep":"ok","tags":["one","two"]}`)
+			check(`{"keep":"ok","tags":["one"]}`)
 			request(http.MethodPatch, path, "application/json", `{"Labels":{"replacement":"yes"}}`, http.StatusOK)
 			check(`{"replacement":"yes"}`)
 			request(http.MethodPatch, path, merge, `{"Labels":null}`, http.StatusOK)
@@ -203,10 +201,10 @@ func (suite *ServerTestSuite) TestPatchLabelsCommittedWhenCacheUnavailable() {
 	originalCache := suite.CacheClient
 	defer func() { suite.CacheClient = originalCache }()
 	suite.CacheClient = cache.NoDatabase{}
-	w := suite.patchRequest("/api/item/"+id, `[{"op":"add","path":"/Labels/-","value":"second"}]`, http.Header{"Content-Type": {"application/json-patch+json"}})
+	w := suite.patchRequest("/api/item/"+id, `{"Labels":["second"]}`, http.Header{"Content-Type": {"application/merge-patch+json"}})
 	item, err := suite.DataClient.GetItem(ctx, id)
 	suite.Require().NoError(err)
-	suite.JSONEq(`["first","second"]`, suite.marshal(item.Labels))
+	suite.JSONEq(`["second"]`, suite.marshal(item.Labels))
 	suite.Require().Equal(http.StatusOK, w.Code)
 	suite.JSONEq(suite.marshal(Success{RowAffected: 1}), w.Body.String())
 }
@@ -233,8 +231,12 @@ func (suite *ServerTestSuite) TestPatchLabelsRequestLimits() {
 	lis := bufconn.Listen(1 << 20)
 	rpc := grpc.NewServer()
 	protocol.RegisterDataStoreServer(rpc, data.NewProxyServer(store))
-	go rpc.Serve(lis)
-	defer rpc.Stop()
+	done := make(chan error, 1)
+	go func() { done <- rpc.Serve(lis) }()
+	defer func() {
+		rpc.Stop()
+		suite.NoError(<-done)
+	}()
 	conn, err := grpc.NewClient("passthrough:///labels", grpc.WithTransportCredentials(insecure.NewCredentials()),
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	suite.Require().NoError(err)

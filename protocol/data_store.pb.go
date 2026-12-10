@@ -2802,7 +2802,6 @@ func (x *GetLatestItemsResponse) GetItems() []*Item {
 type PatchLabelsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	MediaType     string                 `protobuf:"bytes,2,opt,name=media_type,json=mediaType,proto3" json:"media_type,omitempty"`
 	Document      []byte                 `protobuf:"bytes,3,opt,name=document,proto3" json:"document,omitempty"`
 	MaxSize       int64                  `protobuf:"varint,4,opt,name=max_size,json=maxSize,proto3" json:"max_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2842,13 +2841,6 @@ func (*PatchLabelsRequest) Descriptor() ([]byte, []int) {
 func (x *PatchLabelsRequest) GetId() string {
 	if x != nil {
 		return x.Id
-	}
-	return ""
-}
-
-func (x *PatchLabelsRequest) GetMediaType() string {
-	if x != nil {
-		return x.MediaType
 	}
 	return ""
 }
@@ -3126,13 +3118,11 @@ const file_data_store_proto_rawDesc = "" +
 	"categories\x120\n" +
 	"\x05after\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05after\">\n" +
 	"\x16GetLatestItemsResponse\x12$\n" +
-	"\x05items\x18\x01 \x03(\v2\x0e.protocol.ItemR\x05items\"z\n" +
+	"\x05items\x18\x01 \x03(\v2\x0e.protocol.ItemR\x05items\"a\n" +
 	"\x12PatchLabelsRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
-	"\n" +
-	"media_type\x18\x02 \x01(\tR\tmediaType\x12\x1a\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bdocument\x18\x03 \x01(\fR\bdocument\x12\x19\n" +
-	"\bmax_size\x18\x04 \x01(\x03R\amaxSize\"\x15\n" +
+	"\bmax_size\x18\x04 \x01(\x03R\amaxSizeJ\x04\b\x02\x10\x03\"\x15\n" +
 	"\x13PatchLabelsResponse\"\x12\n" +
 	"\x10LabelsPatchError*V\n" +
 	"\x0eExpressionType\x12\b\n" +

@@ -238,7 +238,7 @@ message GetLatestItemsResponse {
 
 message PatchLabelsRequest {
   string id = 1;
-  string media_type = 2;
+  reserved 2;
   bytes document = 3;
   int64 max_size = 4;
 }

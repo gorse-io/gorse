@@ -72,6 +72,19 @@ func (s *MySQLTestSuite) TestGetPatchedNumbers() {
 	require.NoError(t, err)
 	require.Equal(t, `{"nested":[9007199254740993,2.5]}`, string(raw))
 	err = s.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":{"other":12.1234567890123456789}}`))
+	if err == nil {
+		// Compatible databases that preserve the decimal need not reject it.
+		after, err := s.GetUser(ctx, "id")
+		require.NoError(t, err)
+		raw, err := json.Marshal(after.Labels.(map[string]any)["other"])
+		require.NoError(t, err)
+		a, ae, ok := numberParts(string(raw))
+		require.True(t, ok)
+		want, we, _ := numberParts("12.1234567890123456789")
+		require.Equal(t, want, a)
+		require.Equal(t, we, ae)
+		return
+	}
 	require.ErrorIs(t, err, ErrInvalidLabelsPatch)
 	after, err := s.GetUser(ctx, "id")
 	require.NoError(t, err)

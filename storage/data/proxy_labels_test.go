@@ -39,7 +39,7 @@ type labelsPatchTestStore struct {
 
 func (s labelsPatchTestStore) check(entity, id string, patch LabelsPatch) error {
 	kind, scenario, ok := strings.Cut(id, "/")
-	if !ok || kind != entity || patch.MediaType != s.want.MediaType || patch.MaxSize != s.want.MaxSize || !bytes.Equal(patch.Document, s.want.Document) {
+	if !ok || kind != entity || patch.MaxSize != s.want.MaxSize || !bytes.Equal(patch.Document, s.want.Document) {
 		return fmt.Errorf("unexpected %s patch: id=%q patch=%+v", entity, id, patch)
 	}
 	switch scenario {
@@ -69,12 +69,16 @@ func (s labelsPatchTestStore) PatchItemLabels(_ context.Context, id string, patc
 }
 
 func TestProxyPatchLabels(t *testing.T) {
-	patch := LabelsPatch{MediaType: "application/json-patch+json", Document: []byte(`[ {"op":"remove","path":"/Labels/old"} ]`), MaxSize: 98765}
+	patch := LabelsPatch{Document: []byte(`{ "Labels": { "old": null } }`), MaxSize: 98765}
 	lis := bufconn.Listen(1 << 20)
 	server := grpc.NewServer()
 	protocol.RegisterDataStoreServer(server, NewProxyServer(labelsPatchTestStore{want: patch}))
-	go server.Serve(lis)
-	t.Cleanup(server.Stop)
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(lis) }()
+	t.Cleanup(func() {
+		server.Stop()
+		require.NoError(t, <-done)
+	})
 	conn, err := grpc.NewClient("passthrough:///labels",
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
 		grpc.WithTransportCredentials(insecure.NewCredentials()))

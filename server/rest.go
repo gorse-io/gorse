@@ -59,7 +59,7 @@ const (
 	MeasurementsAPITag   = "measurements"
 	DetractedAPITag      = "deprecated"
 	apiDocsPath          = "/apidocs/"
-	labelsPatchNotes     = "With application/json, Labels is replaced as a whole. With application/merge-patch+json, send an object containing Labels to merge its members (null removes a member). With application/json-patch+json, send an array of operations with JSON Pointer paths rooted at /Labels. The two patch media types modify only Labels, accept only identity content encoding, and limit the request body to 3 MiB and the resource ID to 4 KiB."
+	labelsPatchNotes     = "With application/json, Labels is replaced as a whole. With application/merge-patch+json, send an object containing Labels to merge its members (null removes a member). Merge patches modify only Labels, accept only identity content encoding, and limit the request body to 3 MiB and the resource ID to 4 KiB."
 )
 
 // RestServer implements a REST-ful API server.
@@ -1321,7 +1321,11 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 			return true
 		}
 	}
-	isLabelsPatch := mediaType == "application/merge-patch+json" || mediaType == "application/json-patch+json"
+	if mediaType == "application/json-patch+json" {
+		Error(resp, http.StatusUnsupportedMediaType, errors.New("use application/merge-patch+json to patch Labels"))
+		return true
+	}
+	isLabelsPatch := mediaType == "application/merge-patch+json"
 	if values := header.Values("Content-Encoding"); len(values) != 0 {
 		encoding := strings.ToLower(strings.TrimSpace(values[0]))
 		// ReadEntity can decode gzip and deflate for legacy entity updates.
@@ -1354,11 +1358,11 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 		return true
 	}
 	ctx := req.Request.Context()
-	err = apply(ctx, id, data.LabelsPatch{MediaType: mediaType, Document: body, MaxSize: s.Config.Quota.MaxLabelsSize})
+	err = apply(ctx, id, data.LabelsPatch{Document: body, MaxSize: s.Config.Quota.MaxLabelsSize})
 	switch {
 	case err == nil:
 		if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(modifyTimeKey, id), time.Now())); err != nil {
-			// The patch has committed; retrying it may apply an array operation twice.
+			// The data update has already committed.
 			log.ResponseLogger(resp).Warn("failed to cache modification time after labels patch", zap.Error(err))
 		}
 		Ok(resp, Success{RowAffected: 1})

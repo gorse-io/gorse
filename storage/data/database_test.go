@@ -48,7 +48,7 @@ type baseTestSuite struct {
 }
 
 func mergeLabelsPatch(doc string) LabelsPatch {
-	return LabelsPatch{MediaType: "application/merge-patch+json", Document: []byte(doc), MaxSize: 1 << 20}
+	return LabelsPatch{Document: []byte(doc), MaxSize: 1 << 20}
 }
 
 func (suite *baseTestSuite) TestPatchLabels() {

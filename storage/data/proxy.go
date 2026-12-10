@@ -605,7 +605,7 @@ func serveLabelsPatch(ctx context.Context, in *protocol.PatchLabelsRequest, appl
 	if int64(limit) != in.MaxSize {
 		err = fmt.Errorf("%w: max_size is out of range", ErrInvalidLabelsPatch)
 	} else {
-		err = apply(ctx, in.Id, LabelsPatch{MediaType: in.MediaType, Document: in.Document, MaxSize: limit})
+		err = apply(ctx, in.Id, LabelsPatch{Document: in.Document, MaxSize: limit})
 	}
 	if err == nil {
 		return &protocol.PatchLabelsResponse{}, nil
@@ -641,7 +641,7 @@ func NewProxyClient(conn *grpc.ClientConn) *ProxyClient {
 }
 
 func labelsPatchRequest(id string, patch LabelsPatch) *protocol.PatchLabelsRequest {
-	return &protocol.PatchLabelsRequest{Id: id, MediaType: patch.MediaType, Document: patch.Document, MaxSize: int64(patch.MaxSize)}
+	return &protocol.PatchLabelsRequest{Id: id, Document: patch.Document, MaxSize: int64(patch.MaxSize)}
 }
 
 func labelsPatchClientError(err error) error {
