@@ -36,21 +36,21 @@ message FeedbackTypeExpression {
 }
 
 message UserPatch {
-  // JSON-encoded Labels value. With mergeLabels=true, apply it as an RFC 7396 merge patch.
+  // JSON-encoded Labels value. With merge_labels=true, apply it as an RFC 7396 merge patch.
   bytes labels = 1;
   optional string comment = 2;
   repeated string subscribe = 3;
-  bool mergeLabels = 4;
+  bool merge_labels = 4;
 }
 
 message ItemPatch {
   optional bool is_hidden = 1;
   repeated string categories = 2;
   optional google.protobuf.Timestamp timestamp = 3;
-  // JSON-encoded Labels value. With mergeLabels=true, apply it as an RFC 7396 merge patch.
+  // JSON-encoded Labels value. With merge_labels=true, apply it as an RFC 7396 merge patch.
   bytes labels = 4;
   optional string comment = 5;
-  bool mergeLabels = 6;
+  bool merge_labels = 6;
 }
 
 message ScanOptions {
