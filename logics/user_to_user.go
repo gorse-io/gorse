@@ -139,10 +139,8 @@ func newUserToUserVectorWriter(cfg config.UserToUserConfig, scanTime, lastUpdate
 	if sparse {
 		distance = vectors.Dot
 	}
-	writer := newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.UserToUserCollection(cfg.Name), distance,
+	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.UserToUserCollection(cfg.Name), distance,
 		opts.VectorConfig, scanTime, lastUpdateAt, opts.BatchSize, sparse)
-	writer.increment = cfg.Type == "embedding"
-	return writer
 }
 
 type embeddingUserToUser struct {
