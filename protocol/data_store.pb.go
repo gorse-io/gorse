@@ -152,10 +152,13 @@ func (x *FeedbackTypeExpression) GetValue() float64 {
 }
 
 type UserPatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Labels        []byte                 `protobuf:"bytes,1,opt,name=labels,proto3" json:"labels,omitempty"`
-	Comment       *string                `protobuf:"bytes,2,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
-	Subscribe     []string               `protobuf:"bytes,3,rep,name=subscribe,proto3" json:"subscribe,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded Labels value. With merge=true, apply it as an RFC 7396 merge patch.
+	Labels        []byte   `protobuf:"bytes,1,opt,name=labels,proto3" json:"labels,omitempty"`
+	Comment       *string  `protobuf:"bytes,2,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
+	Subscribe     []string `protobuf:"bytes,3,rep,name=subscribe,proto3" json:"subscribe,omitempty"`
+	Merge         bool     `protobuf:"varint,4,opt,name=merge,proto3" json:"merge,omitempty"`
+	MaxLabelsSize int64    `protobuf:"varint,5,opt,name=max_labels_size,json=maxLabelsSize,proto3" json:"max_labels_size,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -211,15 +214,34 @@ func (x *UserPatch) GetSubscribe() []string {
 	return nil
 }
 
+func (x *UserPatch) GetMerge() bool {
+	if x != nil {
+		return x.Merge
+	}
+	return false
+}
+
+func (x *UserPatch) GetMaxLabelsSize() int64 {
+	if x != nil {
+		return x.MaxLabelsSize
+	}
+	return 0
+}
+
 type ItemPatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	IsHidden      *bool                  `protobuf:"varint,1,opt,name=is_hidden,json=isHidden,proto3,oneof" json:"is_hidden,omitempty"`
-	Categories    []string               `protobuf:"bytes,2,rep,name=categories,proto3" json:"categories,omitempty"`
-	Timestamp     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3,oneof" json:"timestamp,omitempty"`
-	Labels        []byte                 `protobuf:"bytes,4,opt,name=labels,proto3" json:"labels,omitempty"`
-	Comment       *string                `protobuf:"bytes,5,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	IsHidden   *bool                  `protobuf:"varint,1,opt,name=is_hidden,json=isHidden,proto3,oneof" json:"is_hidden,omitempty"`
+	Categories []string               `protobuf:"bytes,2,rep,name=categories,proto3" json:"categories,omitempty"`
+	Timestamp  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3,oneof" json:"timestamp,omitempty"`
+	// JSON-encoded Labels value. With merge=true, apply it as an RFC 7396 merge patch.
+	Labels        []byte  `protobuf:"bytes,4,opt,name=labels,proto3" json:"labels,omitempty"`
+	Comment       *string `protobuf:"bytes,5,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
+	Merge         bool    `protobuf:"varint,6,opt,name=merge,proto3" json:"merge,omitempty"`
+	MaxLabelsSize int64   `protobuf:"varint,7,opt,name=max_labels_size,json=maxLabelsSize,proto3" json:"max_labels_size,omitempty"`
+	// In merge mode, an empty categories list clears categories only when set.
+	ClearCategories bool `protobuf:"varint,8,opt,name=clear_categories,json=clearCategories,proto3" json:"clear_categories,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *ItemPatch) Reset() {
@@ -285,6 +307,27 @@ func (x *ItemPatch) GetComment() string {
 		return *x.Comment
 	}
 	return ""
+}
+
+func (x *ItemPatch) GetMerge() bool {
+	if x != nil {
+		return x.Merge
+	}
+	return false
+}
+
+func (x *ItemPatch) GetMaxLabelsSize() int64 {
+	if x != nil {
+		return x.MaxLabelsSize
+	}
+	return 0
+}
+
+func (x *ItemPatch) GetClearCategories() bool {
+	if x != nil {
+		return x.ClearCategories
+	}
+	return false
 }
 
 type ScanOptions struct {
@@ -2799,102 +2842,6 @@ func (x *GetLatestItemsResponse) GetItems() []*Item {
 	return nil
 }
 
-type PatchLabelsRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Document      []byte                 `protobuf:"bytes,3,opt,name=document,proto3" json:"document,omitempty"`
-	MaxSize       int64                  `protobuf:"varint,4,opt,name=max_size,json=maxSize,proto3" json:"max_size,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PatchLabelsRequest) Reset() {
-	*x = PatchLabelsRequest{}
-	mi := &file_data_store_proto_msgTypes[55]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PatchLabelsRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PatchLabelsRequest) ProtoMessage() {}
-
-func (x *PatchLabelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_data_store_proto_msgTypes[55]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PatchLabelsRequest.ProtoReflect.Descriptor instead.
-func (*PatchLabelsRequest) Descriptor() ([]byte, []int) {
-	return file_data_store_proto_rawDescGZIP(), []int{55}
-}
-
-func (x *PatchLabelsRequest) GetId() string {
-	if x != nil {
-		return x.Id
-	}
-	return ""
-}
-
-func (x *PatchLabelsRequest) GetDocument() []byte {
-	if x != nil {
-		return x.Document
-	}
-	return nil
-}
-
-func (x *PatchLabelsRequest) GetMaxSize() int64 {
-	if x != nil {
-		return x.MaxSize
-	}
-	return 0
-}
-
-type PatchLabelsResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *PatchLabelsResponse) Reset() {
-	*x = PatchLabelsResponse{}
-	mi := &file_data_store_proto_msgTypes[56]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *PatchLabelsResponse) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*PatchLabelsResponse) ProtoMessage() {}
-
-func (x *PatchLabelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_data_store_proto_msgTypes[56]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use PatchLabelsResponse.ProtoReflect.Descriptor instead.
-func (*PatchLabelsResponse) Descriptor() ([]byte, []int) {
-	return file_data_store_proto_rawDescGZIP(), []int{56}
-}
-
 // Marks storage-level patch errors in gRPC status details, distinguishing
 // them from transport failures with the same status code.
 type LabelsPatchError struct {
@@ -2905,7 +2852,7 @@ type LabelsPatchError struct {
 
 func (x *LabelsPatchError) Reset() {
 	*x = LabelsPatchError{}
-	mi := &file_data_store_proto_msgTypes[57]
+	mi := &file_data_store_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2917,7 +2864,7 @@ func (x *LabelsPatchError) String() string {
 func (*LabelsPatchError) ProtoMessage() {}
 
 func (x *LabelsPatchError) ProtoReflect() protoreflect.Message {
-	mi := &file_data_store_proto_msgTypes[57]
+	mi := &file_data_store_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2930,7 +2877,7 @@ func (x *LabelsPatchError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LabelsPatchError.ProtoReflect.Descriptor instead.
 func (*LabelsPatchError) Descriptor() ([]byte, []int) {
-	return file_data_store_proto_rawDescGZIP(), []int{57}
+	return file_data_store_proto_rawDescGZIP(), []int{55}
 }
 
 var File_data_store_proto protoreflect.FileDescriptor
@@ -2941,13 +2888,15 @@ const file_data_store_proto_rawDesc = "" +
 	"\x16FeedbackTypeExpression\x12#\n" +
 	"\rfeedback_type\x18\x01 \x01(\tR\ffeedbackType\x12A\n" +
 	"\x0fexpression_type\x18\x02 \x01(\x0e2\x18.protocol.ExpressionTypeR\x0eexpressionType\x12\x14\n" +
-	"\x05value\x18\x03 \x01(\x01R\x05value\"l\n" +
+	"\x05value\x18\x03 \x01(\x01R\x05value\"\xaa\x01\n" +
 	"\tUserPatch\x12\x16\n" +
 	"\x06labels\x18\x01 \x01(\fR\x06labels\x12\x1d\n" +
 	"\acomment\x18\x02 \x01(\tH\x00R\acomment\x88\x01\x01\x12\x1c\n" +
-	"\tsubscribe\x18\x03 \x03(\tR\tsubscribeB\n" +
+	"\tsubscribe\x18\x03 \x03(\tR\tsubscribe\x12\x14\n" +
+	"\x05merge\x18\x04 \x01(\bR\x05merge\x12&\n" +
+	"\x0fmax_labels_size\x18\x05 \x01(\x03R\rmaxLabelsSizeB\n" +
 	"\n" +
-	"\b_comment\"\xeb\x01\n" +
+	"\b_comment\"\xd4\x02\n" +
 	"\tItemPatch\x12 \n" +
 	"\tis_hidden\x18\x01 \x01(\bH\x00R\bisHidden\x88\x01\x01\x12\x1e\n" +
 	"\n" +
@@ -2955,7 +2904,10 @@ const file_data_store_proto_rawDesc = "" +
 	"categories\x12=\n" +
 	"\ttimestamp\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampH\x01R\ttimestamp\x88\x01\x01\x12\x16\n" +
 	"\x06labels\x18\x04 \x01(\fR\x06labels\x12\x1d\n" +
-	"\acomment\x18\x05 \x01(\tH\x02R\acomment\x88\x01\x01B\f\n" +
+	"\acomment\x18\x05 \x01(\tH\x02R\acomment\x88\x01\x01\x12\x14\n" +
+	"\x05merge\x18\x06 \x01(\bR\x05merge\x12&\n" +
+	"\x0fmax_labels_size\x18\a \x01(\x03R\rmaxLabelsSize\x12)\n" +
+	"\x10clear_categories\x18\b \x01(\bR\x0fclearCategoriesB\f\n" +
 	"\n" +
 	"_is_hiddenB\f\n" +
 	"\n" +
@@ -3118,19 +3070,14 @@ const file_data_store_proto_rawDesc = "" +
 	"categories\x120\n" +
 	"\x05after\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\x05after\">\n" +
 	"\x16GetLatestItemsResponse\x12$\n" +
-	"\x05items\x18\x01 \x03(\v2\x0e.protocol.ItemR\x05items\"a\n" +
-	"\x12PatchLabelsRequest\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
-	"\bdocument\x18\x03 \x01(\fR\bdocument\x12\x19\n" +
-	"\bmax_size\x18\x04 \x01(\x03R\amaxSizeJ\x04\b\x02\x10\x03\"\x15\n" +
-	"\x13PatchLabelsResponse\"\x12\n" +
+	"\x05items\x18\x01 \x03(\v2\x0e.protocol.ItemR\x05items\"\x12\n" +
 	"\x10LabelsPatchError*V\n" +
 	"\x0eExpressionType\x12\b\n" +
 	"\x04None\x10\x00\x12\b\n" +
 	"\x04Less\x10\x01\x12\x0f\n" +
 	"\vLessOrEqual\x10\x02\x12\v\n" +
 	"\aGreater\x10\x03\x12\x12\n" +
-	"\x0eGreaterOrEqual\x10\x042\xc2\x12\n" +
+	"\x0eGreaterOrEqual\x10\x042\x9e\x11\n" +
 	"\tDataStore\x127\n" +
 	"\x04Ping\x12\x15.protocol.PingRequest\x1a\x16.protocol.PingResponse\"\x00\x12F\n" +
 	"\tReconcile\x12\x1a.protocol.ReconcileRequest\x1a\x1b.protocol.ReconcileResponse\"\x00\x12[\n" +
@@ -3164,9 +3111,7 @@ const file_data_store_proto_rawDesc = "" +
 	"\n" +
 	"CountItems\x12\x1b.protocol.CountItemsRequest\x1a\x1c.protocol.CountItemsResponse\"\x00\x12R\n" +
 	"\rCountFeedback\x12\x1e.protocol.CountFeedbackRequest\x1a\x1f.protocol.CountFeedbackResponse\"\x00\x12U\n" +
-	"\x0eGetLatestItems\x12\x1f.protocol.GetLatestItemsRequest\x1a .protocol.GetLatestItemsResponse\"\x00\x12P\n" +
-	"\x0fPatchUserLabels\x12\x1c.protocol.PatchLabelsRequest\x1a\x1d.protocol.PatchLabelsResponse\"\x00\x12P\n" +
-	"\x0fPatchItemLabels\x12\x1c.protocol.PatchLabelsRequest\x1a\x1d.protocol.PatchLabelsResponse\"\x00B$Z\"github.com/gorse-io/gorse/protocolb\x06proto3"
+	"\x0eGetLatestItems\x12\x1f.protocol.GetLatestItemsRequest\x1a .protocol.GetLatestItemsResponse\"\x00B$Z\"github.com/gorse-io/gorse/protocolb\x06proto3"
 
 var (
 	file_data_store_proto_rawDescOnce sync.Once
@@ -3181,7 +3126,7 @@ func file_data_store_proto_rawDescGZIP() []byte {
 }
 
 var file_data_store_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_data_store_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_data_store_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
 var file_data_store_proto_goTypes = []any{
 	(ExpressionType)(0),                    // 0: protocol.ExpressionType
 	(*FeedbackTypeExpression)(nil),         // 1: protocol.FeedbackTypeExpression
@@ -3239,53 +3184,51 @@ var file_data_store_proto_goTypes = []any{
 	(*CountFeedbackResponse)(nil),          // 53: protocol.CountFeedbackResponse
 	(*GetLatestItemsRequest)(nil),          // 54: protocol.GetLatestItemsRequest
 	(*GetLatestItemsResponse)(nil),         // 55: protocol.GetLatestItemsResponse
-	(*PatchLabelsRequest)(nil),             // 56: protocol.PatchLabelsRequest
-	(*PatchLabelsResponse)(nil),            // 57: protocol.PatchLabelsResponse
-	(*LabelsPatchError)(nil),               // 58: protocol.LabelsPatchError
-	(*timestamppb.Timestamp)(nil),          // 59: google.protobuf.Timestamp
-	(*Item)(nil),                           // 60: protocol.Item
-	(*User)(nil),                           // 61: protocol.User
-	(*Feedback)(nil),                       // 62: protocol.Feedback
-	(*PingRequest)(nil),                    // 63: protocol.PingRequest
-	(*PingResponse)(nil),                   // 64: protocol.PingResponse
+	(*LabelsPatchError)(nil),               // 56: protocol.LabelsPatchError
+	(*timestamppb.Timestamp)(nil),          // 57: google.protobuf.Timestamp
+	(*Item)(nil),                           // 58: protocol.Item
+	(*User)(nil),                           // 59: protocol.User
+	(*Feedback)(nil),                       // 60: protocol.Feedback
+	(*PingRequest)(nil),                    // 61: protocol.PingRequest
+	(*PingResponse)(nil),                   // 62: protocol.PingResponse
 }
 var file_data_store_proto_depIdxs = []int32{
 	0,  // 0: protocol.FeedbackTypeExpression.expression_type:type_name -> protocol.ExpressionType
-	59, // 1: protocol.ItemPatch.timestamp:type_name -> google.protobuf.Timestamp
-	59, // 2: protocol.ScanOptions.begin_time:type_name -> google.protobuf.Timestamp
-	59, // 3: protocol.ScanOptions.end_time:type_name -> google.protobuf.Timestamp
+	57, // 1: protocol.ItemPatch.timestamp:type_name -> google.protobuf.Timestamp
+	57, // 2: protocol.ScanOptions.begin_time:type_name -> google.protobuf.Timestamp
+	57, // 3: protocol.ScanOptions.end_time:type_name -> google.protobuf.Timestamp
 	1,  // 4: protocol.ScanOptions.feedback_types:type_name -> protocol.FeedbackTypeExpression
-	59, // 5: protocol.GetOptions.after:type_name -> google.protobuf.Timestamp
-	60, // 6: protocol.BatchInsertItemsRequest.items:type_name -> protocol.Item
+	57, // 5: protocol.GetOptions.after:type_name -> google.protobuf.Timestamp
+	58, // 6: protocol.BatchInsertItemsRequest.items:type_name -> protocol.Item
 	5,  // 7: protocol.BatchGetItemsRequest.get_options:type_name -> protocol.GetOptions
-	60, // 8: protocol.BatchGetItemsResponse.items:type_name -> protocol.Item
-	60, // 9: protocol.GetItemResponse.item:type_name -> protocol.Item
-	60, // 10: protocol.ScoredItem.item:type_name -> protocol.Item
+	58, // 8: protocol.BatchGetItemsResponse.items:type_name -> protocol.Item
+	58, // 9: protocol.GetItemResponse.item:type_name -> protocol.Item
+	58, // 10: protocol.ScoredItem.item:type_name -> protocol.Item
 	17, // 11: protocol.SearchItemsResponse.items:type_name -> protocol.ScoredItem
 	3,  // 12: protocol.ModifyItemRequest.patch:type_name -> protocol.ItemPatch
-	59, // 13: protocol.GetItemsRequest.begin_time:type_name -> google.protobuf.Timestamp
-	60, // 14: protocol.GetItemsResponse.items:type_name -> protocol.Item
+	57, // 13: protocol.GetItemsRequest.begin_time:type_name -> google.protobuf.Timestamp
+	58, // 14: protocol.GetItemsResponse.items:type_name -> protocol.Item
 	1,  // 15: protocol.GetItemFeedbackRequest.feedback_types:type_name -> protocol.FeedbackTypeExpression
-	61, // 16: protocol.BatchInsertUsersRequest.users:type_name -> protocol.User
-	61, // 17: protocol.GetUserResponse.user:type_name -> protocol.User
+	59, // 16: protocol.BatchInsertUsersRequest.users:type_name -> protocol.User
+	59, // 17: protocol.GetUserResponse.user:type_name -> protocol.User
 	2,  // 18: protocol.ModifyUserRequest.patch:type_name -> protocol.UserPatch
-	61, // 19: protocol.GetUsersResponse.users:type_name -> protocol.User
-	59, // 20: protocol.GetUserFeedbackRequest.end_time:type_name -> google.protobuf.Timestamp
+	59, // 19: protocol.GetUsersResponse.users:type_name -> protocol.User
+	57, // 20: protocol.GetUserFeedbackRequest.end_time:type_name -> google.protobuf.Timestamp
 	1,  // 21: protocol.GetUserFeedbackRequest.feedback_types:type_name -> protocol.FeedbackTypeExpression
 	1,  // 22: protocol.GetUserItemFeedbackRequest.feedback_types:type_name -> protocol.FeedbackTypeExpression
-	62, // 23: protocol.BatchInsertFeedbackRequest.feedback:type_name -> protocol.Feedback
-	59, // 24: protocol.GetFeedbackRequest.begin_time:type_name -> google.protobuf.Timestamp
-	59, // 25: protocol.GetFeedbackRequest.end_time:type_name -> google.protobuf.Timestamp
+	60, // 23: protocol.BatchInsertFeedbackRequest.feedback:type_name -> protocol.Feedback
+	57, // 24: protocol.GetFeedbackRequest.begin_time:type_name -> google.protobuf.Timestamp
+	57, // 25: protocol.GetFeedbackRequest.end_time:type_name -> google.protobuf.Timestamp
 	1,  // 26: protocol.GetFeedbackRequest.feedback_types:type_name -> protocol.FeedbackTypeExpression
-	62, // 27: protocol.GetFeedbackResponse.feedback:type_name -> protocol.Feedback
-	61, // 28: protocol.GetUserStreamResponse.users:type_name -> protocol.User
-	59, // 29: protocol.GetItemStreamRequest.time_limit:type_name -> google.protobuf.Timestamp
-	60, // 30: protocol.GetItemStreamResponse.items:type_name -> protocol.Item
+	60, // 27: protocol.GetFeedbackResponse.feedback:type_name -> protocol.Feedback
+	59, // 28: protocol.GetUserStreamResponse.users:type_name -> protocol.User
+	57, // 29: protocol.GetItemStreamRequest.time_limit:type_name -> google.protobuf.Timestamp
+	58, // 30: protocol.GetItemStreamResponse.items:type_name -> protocol.Item
 	4,  // 31: protocol.GetFeedbackStreamRequest.scan_options:type_name -> protocol.ScanOptions
-	62, // 32: protocol.GetFeedbackStreamResponse.feedback:type_name -> protocol.Feedback
-	59, // 33: protocol.GetLatestItemsRequest.after:type_name -> google.protobuf.Timestamp
-	60, // 34: protocol.GetLatestItemsResponse.items:type_name -> protocol.Item
-	63, // 35: protocol.DataStore.Ping:input_type -> protocol.PingRequest
+	60, // 32: protocol.GetFeedbackStreamResponse.feedback:type_name -> protocol.Feedback
+	57, // 33: protocol.GetLatestItemsRequest.after:type_name -> google.protobuf.Timestamp
+	58, // 34: protocol.GetLatestItemsResponse.items:type_name -> protocol.Item
+	61, // 35: protocol.DataStore.Ping:input_type -> protocol.PingRequest
 	6,  // 36: protocol.DataStore.Reconcile:input_type -> protocol.ReconcileRequest
 	8,  // 37: protocol.DataStore.BatchInsertItems:input_type -> protocol.BatchInsertItemsRequest
 	10, // 38: protocol.DataStore.BatchGetItems:input_type -> protocol.BatchGetItemsRequest
@@ -3312,39 +3255,35 @@ var file_data_store_proto_depIdxs = []int32{
 	50, // 59: protocol.DataStore.CountItems:input_type -> protocol.CountItemsRequest
 	52, // 60: protocol.DataStore.CountFeedback:input_type -> protocol.CountFeedbackRequest
 	54, // 61: protocol.DataStore.GetLatestItems:input_type -> protocol.GetLatestItemsRequest
-	56, // 62: protocol.DataStore.PatchUserLabels:input_type -> protocol.PatchLabelsRequest
-	56, // 63: protocol.DataStore.PatchItemLabels:input_type -> protocol.PatchLabelsRequest
-	64, // 64: protocol.DataStore.Ping:output_type -> protocol.PingResponse
-	7,  // 65: protocol.DataStore.Reconcile:output_type -> protocol.ReconcileResponse
-	9,  // 66: protocol.DataStore.BatchInsertItems:output_type -> protocol.BatchInsertItemsResponse
-	11, // 67: protocol.DataStore.BatchGetItems:output_type -> protocol.BatchGetItemsResponse
-	13, // 68: protocol.DataStore.DeleteItem:output_type -> protocol.DeleteItemResponse
-	15, // 69: protocol.DataStore.GetItem:output_type -> protocol.GetItemResponse
-	18, // 70: protocol.DataStore.SearchItems:output_type -> protocol.SearchItemsResponse
-	20, // 71: protocol.DataStore.ModifyItem:output_type -> protocol.ModifyItemResponse
-	22, // 72: protocol.DataStore.GetItems:output_type -> protocol.GetItemsResponse
-	41, // 73: protocol.DataStore.GetItemFeedback:output_type -> protocol.GetFeedbackResponse
-	25, // 74: protocol.DataStore.BatchInsertUsers:output_type -> protocol.BatchInsertUsersResponse
-	27, // 75: protocol.DataStore.DeleteUser:output_type -> protocol.DeleteUserResponse
-	29, // 76: protocol.DataStore.GetUser:output_type -> protocol.GetUserResponse
-	31, // 77: protocol.DataStore.ModifyUser:output_type -> protocol.ModifyUserResponse
-	33, // 78: protocol.DataStore.GetUsers:output_type -> protocol.GetUsersResponse
-	41, // 79: protocol.DataStore.GetUserFeedback:output_type -> protocol.GetFeedbackResponse
-	41, // 80: protocol.DataStore.GetUserItemFeedback:output_type -> protocol.GetFeedbackResponse
-	37, // 81: protocol.DataStore.DeleteUserItemFeedback:output_type -> protocol.DeleteUserItemFeedbackResponse
-	39, // 82: protocol.DataStore.BatchInsertFeedback:output_type -> protocol.BatchInsertFeedbackResponse
-	41, // 83: protocol.DataStore.GetFeedback:output_type -> protocol.GetFeedbackResponse
-	43, // 84: protocol.DataStore.GetUserStream:output_type -> protocol.GetUserStreamResponse
-	45, // 85: protocol.DataStore.GetItemStream:output_type -> protocol.GetItemStreamResponse
-	47, // 86: protocol.DataStore.GetFeedbackStream:output_type -> protocol.GetFeedbackStreamResponse
-	49, // 87: protocol.DataStore.CountUsers:output_type -> protocol.CountUsersResponse
-	51, // 88: protocol.DataStore.CountItems:output_type -> protocol.CountItemsResponse
-	53, // 89: protocol.DataStore.CountFeedback:output_type -> protocol.CountFeedbackResponse
-	55, // 90: protocol.DataStore.GetLatestItems:output_type -> protocol.GetLatestItemsResponse
-	57, // 91: protocol.DataStore.PatchUserLabels:output_type -> protocol.PatchLabelsResponse
-	57, // 92: protocol.DataStore.PatchItemLabels:output_type -> protocol.PatchLabelsResponse
-	64, // [64:93] is the sub-list for method output_type
-	35, // [35:64] is the sub-list for method input_type
+	62, // 62: protocol.DataStore.Ping:output_type -> protocol.PingResponse
+	7,  // 63: protocol.DataStore.Reconcile:output_type -> protocol.ReconcileResponse
+	9,  // 64: protocol.DataStore.BatchInsertItems:output_type -> protocol.BatchInsertItemsResponse
+	11, // 65: protocol.DataStore.BatchGetItems:output_type -> protocol.BatchGetItemsResponse
+	13, // 66: protocol.DataStore.DeleteItem:output_type -> protocol.DeleteItemResponse
+	15, // 67: protocol.DataStore.GetItem:output_type -> protocol.GetItemResponse
+	18, // 68: protocol.DataStore.SearchItems:output_type -> protocol.SearchItemsResponse
+	20, // 69: protocol.DataStore.ModifyItem:output_type -> protocol.ModifyItemResponse
+	22, // 70: protocol.DataStore.GetItems:output_type -> protocol.GetItemsResponse
+	41, // 71: protocol.DataStore.GetItemFeedback:output_type -> protocol.GetFeedbackResponse
+	25, // 72: protocol.DataStore.BatchInsertUsers:output_type -> protocol.BatchInsertUsersResponse
+	27, // 73: protocol.DataStore.DeleteUser:output_type -> protocol.DeleteUserResponse
+	29, // 74: protocol.DataStore.GetUser:output_type -> protocol.GetUserResponse
+	31, // 75: protocol.DataStore.ModifyUser:output_type -> protocol.ModifyUserResponse
+	33, // 76: protocol.DataStore.GetUsers:output_type -> protocol.GetUsersResponse
+	41, // 77: protocol.DataStore.GetUserFeedback:output_type -> protocol.GetFeedbackResponse
+	41, // 78: protocol.DataStore.GetUserItemFeedback:output_type -> protocol.GetFeedbackResponse
+	37, // 79: protocol.DataStore.DeleteUserItemFeedback:output_type -> protocol.DeleteUserItemFeedbackResponse
+	39, // 80: protocol.DataStore.BatchInsertFeedback:output_type -> protocol.BatchInsertFeedbackResponse
+	41, // 81: protocol.DataStore.GetFeedback:output_type -> protocol.GetFeedbackResponse
+	43, // 82: protocol.DataStore.GetUserStream:output_type -> protocol.GetUserStreamResponse
+	45, // 83: protocol.DataStore.GetItemStream:output_type -> protocol.GetItemStreamResponse
+	47, // 84: protocol.DataStore.GetFeedbackStream:output_type -> protocol.GetFeedbackStreamResponse
+	49, // 85: protocol.DataStore.CountUsers:output_type -> protocol.CountUsersResponse
+	51, // 86: protocol.DataStore.CountItems:output_type -> protocol.CountItemsResponse
+	53, // 87: protocol.DataStore.CountFeedback:output_type -> protocol.CountFeedbackResponse
+	55, // 88: protocol.DataStore.GetLatestItems:output_type -> protocol.GetLatestItemsResponse
+	62, // [62:89] is the sub-list for method output_type
+	35, // [35:62] is the sub-list for method input_type
 	35, // [35:35] is the sub-list for extension type_name
 	35, // [35:35] is the sub-list for extension extendee
 	0,  // [0:35] is the sub-list for field type_name
@@ -3367,7 +3306,7 @@ func file_data_store_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_data_store_proto_rawDesc), len(file_data_store_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   58,
+			NumMessages:   56,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

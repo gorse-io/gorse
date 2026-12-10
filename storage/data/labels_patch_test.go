@@ -23,31 +23,39 @@ import (
 
 func TestLabelsPatchMerge(t *testing.T) {
 	current := map[string]any{"nested": map[string]any{"drop": "x", "keep": "y"}, "tags": []string{"old"}}
-	doc := `{"Labels":{"nested":{"drop":null,"id":9007199254740993},"tags":["new"]}}`
-	got, err := (LabelsPatch{Document: []byte(doc)}).Apply(current)
+	doc := `{"nested":{"drop":null,"id":9007199254740993},"tags":["new"]}`
+	got, err := mergeStoredLabels(current, json.RawMessage(doc), 0)
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"nested": map[string]any{"id": json.Number("9007199254740993"), "keep": "y"}, "tags": []any{"new"}}, got)
 	require.Equal(t, map[string]any{"drop": "x", "keep": "y"}, current["nested"])
 }
 
+func TestLabelsPatchChangesRootType(t *testing.T) {
+	for _, current := range []any{nil, "old", []string{"old"}} {
+		got, err := mergeStoredLabels(current, json.RawMessage(`{"new":{"drop":null,"id":9007199254740993}}`), 0)
+		require.NoError(t, err)
+		require.Equal(t, map[string]any{"new": map[string]any{"id": json.Number("9007199254740993")}}, got)
+	}
+}
+
 func TestLabelsPatchInvalid(t *testing.T) {
-	for _, doc := range []string{`null`, `[]`, `{"labels":1}`, `{"Labels":{},"Comment":null}`, `{"Labels":{}} {}`, `{"Labels":null,"Labels":1}`, `{"Labels":[1,"two"]}`} {
+	for _, doc := range []string{`true`, `{} {}`, `{"key":null,"key":1}`, `[1,"two"]`} {
 		t.Run(doc, func(t *testing.T) {
-			_, err := (LabelsPatch{Document: []byte(doc)}).Apply(nil)
+			_, err := mergeStoredLabels(nil, json.RawMessage(doc), 0)
 			require.ErrorIs(t, err, ErrInvalidLabelsPatch)
 		})
 	}
 }
 
 func TestLabelsPatchSizeAndClear(t *testing.T) {
-	got, err := (LabelsPatch{Document: []byte(`{"Labels":null}`), MaxSize: 1}).Apply("value")
+	got, err := mergeStoredLabels("value", json.RawMessage(`null`), 1)
 	require.NoError(t, err)
 	require.Nil(t, got)
-	p := LabelsPatch{Document: []byte(`{}`), MaxSize: len(`"\u003c"`)}
-	got, err = p.Apply("<")
+	limit := len(`"\u003c"`)
+	got, err = mergeStoredLabels("<", nil, limit)
 	require.NoError(t, err)
 	require.Equal(t, "<", got)
-	p.MaxSize--
-	_, err = p.Apply("<")
+	limit--
+	_, err = mergeStoredLabels("<", nil, limit)
 	require.ErrorIs(t, err, ErrLabelsTooLarge)
 }

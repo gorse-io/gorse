@@ -133,6 +133,10 @@ func (suite *ServerTestSuite) TestPatchLabels() {
 			request(http.MethodPatch, path, merge, `{"Labels":{"old":null,"tags":["one"]}}`, http.StatusOK)
 			request(http.MethodPatch, path, "application/json-patch+json", `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusUnsupportedMediaType)
 			request(http.MethodPatch, path, merge, `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
+			for _, invalid := range []string{`null`, `{"labels":1}`, `{"Labels":{},"Comment":null}`, `{"Labels":{}} {}`, `{"Labels":null,"Labels":1}`} {
+				request(http.MethodPatch, path, merge, invalid, http.StatusBadRequest)
+			}
+			request(http.MethodPatch, path, merge, `{}`, http.StatusOK)
 			request(http.MethodPatch, path+"-missing", merge, `{"Labels":{}}`, http.StatusNotFound)
 			suite.Config.Quota.MaxLabelsSize = 10
 			request(http.MethodPatch, path, merge, `{"Labels":{"x":"x"}}`, http.StatusTooManyRequests)

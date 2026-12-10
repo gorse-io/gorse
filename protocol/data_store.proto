@@ -36,17 +36,25 @@ message FeedbackTypeExpression {
 }
 
 message UserPatch {
+  // JSON-encoded Labels value. With merge=true, apply it as an RFC 7396 merge patch.
   bytes labels = 1;
   optional string comment = 2;
   repeated string subscribe = 3;
+  bool merge = 4;
+  int64 max_labels_size = 5;
 }
 
 message ItemPatch {
   optional bool is_hidden = 1;
   repeated string categories = 2;
   optional google.protobuf.Timestamp timestamp = 3;
+  // JSON-encoded Labels value. With merge=true, apply it as an RFC 7396 merge patch.
   bytes labels = 4;
   optional string comment = 5;
+  bool merge = 6;
+  int64 max_labels_size = 7;
+  // In merge mode, an empty categories list clears categories only when set.
+  bool clear_categories = 8;
 }
 
 message ScanOptions {
@@ -236,15 +244,6 @@ message GetLatestItemsResponse {
   repeated Item items = 1;
 }
 
-message PatchLabelsRequest {
-  string id = 1;
-  reserved 2;
-  bytes document = 3;
-  int64 max_size = 4;
-}
-
-message PatchLabelsResponse {}
-
 // Marks storage-level patch errors in gRPC status details, distinguishing
 // them from transport failures with the same status code.
 message LabelsPatchError {}
@@ -285,6 +284,4 @@ service DataStore {
   rpc CountItems(CountItemsRequest) returns (CountItemsResponse) {}
   rpc CountFeedback(CountFeedbackRequest) returns (CountFeedbackResponse) {}
   rpc GetLatestItems(GetLatestItemsRequest) returns (GetLatestItemsResponse) {}
-  rpc PatchUserLabels(PatchLabelsRequest) returns (PatchLabelsResponse) {}
-  rpc PatchItemLabels(PatchLabelsRequest) returns (PatchLabelsResponse) {}
 }

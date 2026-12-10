@@ -17,6 +17,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"mime"
@@ -1310,7 +1311,7 @@ func (s *RestServer) insertUser(request *restful.Request, response *restful.Resp
 }
 
 // handleLabelsPatch leaves legacy entity patches to the existing handler.
-func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Response, id, modifyTimeKey string, apply func(context.Context, string, data.LabelsPatch) error) bool {
+func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Response, id, modifyTimeKey string, apply func(context.Context, any) error) bool {
 	var mediaType string
 	header := req.Request.Header
 	if values := header.Values("Content-Type"); len(values) != 0 {
@@ -1358,7 +1359,21 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 		return true
 	}
 	ctx := req.Request.Context()
-	err = apply(ctx, id, data.LabelsPatch{Document: body, MaxSize: s.Config.Quota.MaxLabelsSize})
+	var fields map[string]json.RawMessage
+	if !jsontext.Value(body).IsValid() || json.Unmarshal(body, &fields) != nil || fields == nil {
+		BadRequest(resp, errors.New("expected a JSON merge patch object"))
+		return true
+	}
+	var delta any
+	if raw, ok := fields["Labels"]; ok {
+		delta = raw // Keep explicit null distinct from an omitted Labels member.
+		delete(fields, "Labels")
+	}
+	if len(fields) != 0 {
+		BadRequest(resp, errors.New("only Labels may be merged"))
+		return true
+	}
+	err = apply(ctx, delta)
 	switch {
 	case err == nil:
 		if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(modifyTimeKey, id), time.Now())); err != nil {
@@ -1388,7 +1403,9 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	// get user id
 	userId := request.PathParameter("user-id")
 	// modify user
-	if s.handleLabelsPatch(request, response, userId, cache.LastModifyUserTime, s.DataClient.PatchUserLabels) {
+	if s.handleLabelsPatch(request, response, userId, cache.LastModifyUserTime, func(ctx context.Context, labels any) error {
+		return s.DataClient.ModifyUser(ctx, userId, data.UserPatch{Labels: labels, Merge: true, MaxLabelsSize: s.Config.Quota.MaxLabelsSize})
+	}) {
 		return
 	}
 	var patch data.UserPatch
@@ -1713,7 +1730,9 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		ctx = request.Request.Context()
 	}
 	itemId := request.PathParameter("item-id")
-	if s.handleLabelsPatch(request, response, itemId, cache.LastModifyItemTime, s.DataClient.PatchItemLabels) {
+	if s.handleLabelsPatch(request, response, itemId, cache.LastModifyItemTime, func(ctx context.Context, labels any) error {
+		return s.DataClient.ModifyItem(ctx, itemId, data.ItemPatch{Labels: labels, Merge: true, MaxLabelsSize: s.Config.Quota.MaxLabelsSize})
+	}) {
 		return
 	}
 	var patch data.ItemPatch

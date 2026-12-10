@@ -34,19 +34,19 @@ func testGetPatchedNumbers(t *testing.T, db Database) {
 	require.NoError(t, db.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
 	require.NoError(t, db.BatchInsertItems(ctx, []Item{{ItemId: "id"}}))
 	// Existing embedding consumers expect ordinary JSON numbers as float64.
-	require.NoError(t, db.PatchItemLabels(ctx, "id", mergeLabelsPatch(`{"Labels":[1,2.50,1e-2]}`)))
+	require.NoError(t, db.ModifyItem(ctx, "id", ItemPatch{Merge: true, Labels: json.RawMessage(`[1,2.50,1e-2]`)}))
 	ordinary, err := db.GetItem(ctx, "id")
 	require.NoError(t, err)
 	require.Equal(t, []any{1.0, 2.5, 0.01}, ordinary.Labels)
 	// Compare the JSON response itself: JSONEq decodes into float64 and would
 	// consider different large integers equal.
 	for _, tc := range []struct{ patch, want string }{
-		{`{"Labels":{"nested":[9007199254740993,12.1234567890123456789]}}`, `{"nested":[9007199254740993,12.1234567890123456789]}`},
-		{`{"Labels":9007199254740993.0}`, `9007199254740993`},
+		{`{"nested":[9007199254740993,12.1234567890123456789]}`, `{"nested":[9007199254740993,12.1234567890123456789]}`},
+		{`9007199254740993.0`, `9007199254740993`},
 	} {
-		p := mergeLabelsPatch(tc.patch)
-		require.NoError(t, db.PatchUserLabels(ctx, "id", p))
-		require.NoError(t, db.PatchItemLabels(ctx, "id", p))
+		p := json.RawMessage(tc.patch)
+		require.NoError(t, db.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: p}))
+		require.NoError(t, db.ModifyItem(ctx, "id", ItemPatch{Merge: true, Labels: p}))
 		user, err := db.GetUser(ctx, "id")
 		require.NoError(t, err)
 		item, err := db.GetItem(ctx, "id")
@@ -65,13 +65,14 @@ func (s *MySQLTestSuite) TestGetPatchedNumbers() {
 	t := s.T()
 	ctx := t.Context()
 	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, s.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":{"nested":[9007199254740993.0,2.50]}}`)))
+	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`{"nested":[9007199254740993.0,2.50]}`)}))
 	before, err := s.GetUser(ctx, "id")
 	require.NoError(t, err)
 	raw, err := json.Marshal(before.Labels)
 	require.NoError(t, err)
 	require.Equal(t, `{"nested":[9007199254740993,2.5]}`, string(raw))
-	err = s.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":{"other":12.1234567890123456789}}`))
+	comment := "changed comment"
+	err = s.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &comment, Labels: json.RawMessage(`{"other":12.1234567890123456789}`)})
 	if err == nil {
 		// Compatible databases that preserve the decimal need not reject it.
 		after, err := s.GetUser(ctx, "id")
@@ -95,7 +96,7 @@ func (s *SQLiteTestSuite) TestPatchedScalarJSONExtraction() {
 	t := s.T()
 	ctx := t.Context()
 	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, s.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":3456}`)))
+	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`3456`)}))
 	db := s.Database.(*SQLDatabase)
 	var got int
 	err := db.gormDB.Table(db.UsersTable()).Select("json_extract(labels,'$')").Where("user_id = ?", "id").Row().Scan(&got)

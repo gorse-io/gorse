@@ -47,10 +47,6 @@ type baseTestSuite struct {
 	Database
 }
 
-func mergeLabelsPatch(doc string) LabelsPatch {
-	return LabelsPatch{Document: []byte(doc), MaxSize: 1 << 20}
-}
-
 func (suite *baseTestSuite) TestPatchLabels() {
 	t := suite.T()
 	ctx := t.Context()
@@ -61,40 +57,72 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	require.NoError(t, err)
 	beforeItem, err := suite.GetItem(ctx, "id")
 	require.NoError(t, err)
-	for _, apply := range []func(context.Context, string, LabelsPatch) error{suite.PatchUserLabels, suite.PatchItemLabels} {
-		require.ErrorIs(t, apply(ctx, "missing", mergeLabelsPatch(`{"Labels":null}`)), storage.ErrNotFound)
-		require.ErrorIs(t, apply(ctx, "id", mergeLabelsPatch(`{"Labels":true}`)), ErrInvalidLabelsPatch)
-	}
+
+	clear := json.RawMessage(`null`)
+	require.ErrorIs(t, suite.ModifyUser(ctx, "missing", UserPatch{Merge: true, Labels: clear}), storage.ErrNotFound)
+	require.ErrorIs(t, suite.ModifyItem(ctx, "missing", ItemPatch{Merge: true, Labels: clear}), storage.ErrNotFound)
+
+	comment := "changed comment"
+	stamp := time.Unix(200, 0).UTC()
+	userPatch := UserPatch{Merge: true, Labels: true, Comment: &comment}
+	itemPatch := ItemPatch{Merge: true, Labels: true, Comment: &comment, Timestamp: &stamp, IsHidden: lo.ToPtr(false), Categories: []string{"new"}}
+	require.ErrorIs(t, suite.ModifyUser(ctx, "id", userPatch), ErrInvalidLabelsPatch)
+	require.ErrorIs(t, suite.ModifyItem(ctx, "id", itemPatch), ErrInvalidLabelsPatch)
+	// The delta fits; the merged value exceeds the limit.
+	delta := map[string]any{"x": "value"}
+	userPatch.Labels, itemPatch.Labels = delta, delta
+	userPatch.MaxLabelsSize, itemPatch.MaxLabelsSize = 16, 16
+	require.ErrorIs(t, suite.ModifyUser(ctx, "id", userPatch), ErrLabelsTooLarge)
+	require.ErrorIs(t, suite.ModifyItem(ctx, "id", itemPatch), ErrLabelsTooLarge)
 	user, err := suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	require.Equal(t, beforeUser, user)
 	item, err := suite.GetItem(ctx, "id")
 	require.NoError(t, err)
 	require.Equal(t, beforeItem, item)
+
 	// MongoDB's write time is stored with millisecond precision.
 	time.Sleep(2 * time.Millisecond)
-	for _, apply := range []func(context.Context, string, LabelsPatch) error{suite.PatchUserLabels, suite.PatchItemLabels} {
-		require.NoError(t, apply(ctx, "id", mergeLabelsPatch(`{"Labels":{"x":"value"}}`)))
-	}
+	userPatch.MaxLabelsSize, itemPatch.MaxLabelsSize = 0, 0
+	require.NoError(t, suite.ModifyUser(ctx, "id", userPatch))
+	require.NoError(t, suite.ModifyItem(ctx, "id", itemPatch))
 	user, err = suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	item, err = suite.GetItem(ctx, "id")
 	require.NoError(t, err)
 	require.True(t, user.UpdateAt.After(beforeUser.UpdateAt))
 	require.True(t, item.UpdateAt.After(beforeItem.UpdateAt))
-	beforeUser.UpdateAt, beforeItem.UpdateAt = user.UpdateAt, item.UpdateAt
-	beforeUser.Labels = map[string]any{"keep": "old", "x": "value"}
-	beforeItem.Labels = beforeUser.Labels
-	require.Equal(t, beforeUser, user)
-	require.Equal(t, beforeItem, item)
-	require.NoError(t, suite.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":null}`)))
-	require.NoError(t, suite.PatchItemLabels(ctx, "id", mergeLabelsPatch(`{"Labels":null}`)))
+	want := map[string]any{"keep": "old", "x": "value"}
+	require.Equal(t, want, user.Labels)
+	require.Equal(t, want, item.Labels)
+	require.Equal(t, comment, user.Comment)
+	require.Equal(t, comment, item.Comment)
+	require.Equal(t, []string{"new"}, item.Categories)
+	require.False(t, item.IsHidden)
+	require.True(t, stamp.Equal(item.Timestamp))
+
+	// Omitted labels preserve the value while another field changes.
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &beforeUser.Comment}))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Merge: true, Comment: &beforeItem.Comment}))
 	user, err = suite.GetUser(ctx, "id")
 	require.NoError(t, err)
-	require.Nil(t, user.Labels)
+	require.Equal(t, want, user.Labels)
+	require.Equal(t, beforeUser.Comment, user.Comment)
 	item, err = suite.GetItem(ctx, "id")
 	require.NoError(t, err)
-	require.Nil(t, item.Labels)
+	require.Equal(t, want, item.Labels)
+	require.Equal(t, beforeItem.Comment, item.Comment)
+
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: clear}))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Merge: true, Labels: clear}))
+	clearedUser, err := suite.GetUser(ctx, "id")
+	require.NoError(t, err)
+	clearedItem, err := suite.GetItem(ctx, "id")
+	require.NoError(t, err)
+	user.Labels, user.UpdateAt = nil, clearedUser.UpdateAt
+	item.Labels, item.UpdateAt = nil, clearedItem.UpdateAt
+	require.Equal(t, user, clearedUser)
+	require.Equal(t, item, clearedItem)
 }
 
 func (suite *baseTestSuite) TestConcurrentPatchLabels() {
@@ -112,7 +140,7 @@ func (suite *baseTestSuite) TestConcurrentPatchLabels() {
 		key := fmt.Sprintf("field%d", i)
 		go func() {
 			<-start
-			results <- result{key, suite.PatchUserLabels(ctx, "id", mergeLabelsPatch(fmt.Sprintf(`{"Labels":{%q:"yes"}}`, key)))}
+			results <- result{key, suite.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: map[string]any{key: "yes"}})}
 		}()
 	}
 	close(start)

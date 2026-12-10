@@ -20,6 +20,8 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+
+	jsonpatch "github.com/evanphx/json-patch/v5"
 )
 
 var (
@@ -28,36 +30,42 @@ var (
 	ErrLabelsConflict     = errors.New("labels patch conflict")
 )
 
-// LabelsPatch modifies only Labels, never other fields of the stored record.
-type LabelsPatch struct {
-	Document []byte
-	MaxSize  int
-}
-
-// Apply returns the patched labels without modifying current.
-func (p LabelsPatch) Apply(current any) (any, error) {
-	raw, err := json.Marshal(struct{ Labels any }{current})
+// mergeStoredLabels distinguishes omitted Labels (nil) from an explicit JSON
+// null (json.RawMessage("null")). Decode into a fresh tree so neither caller's
+// value is mutated and numeric tokens are not converted through float64.
+func mergeStoredLabels(current, delta any, maxSize int) (any, error) {
+	// Wrap the value in an object so null, scalar and array labels use the
+	// same merge path as object labels. The wire payload is the value alone.
+	type envelope struct{ Labels any }
+	raw, err := json.Marshal(envelope{current})
 	if err != nil {
 		return nil, err
 	}
-	document := jsontext.Value(p.Document)
-	if !document.IsValid() {
-		return nil, fmt.Errorf("%w: malformed JSON", ErrInvalidLabelsPatch)
+	if delta != nil {
+		patch, err := json.Marshal(envelope{delta})
+		if err != nil || !jsontext.Value(patch).IsValid() {
+			return nil, fmt.Errorf("%w: malformed label value", ErrInvalidLabelsPatch)
+		}
+		raw, err = jsonpatch.MergePatch(raw, patch)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
+		}
 	}
-	labels, err := applyLabelMerge(raw, document)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
+	var result envelope
+	if err := decodeLabels(raw, &result); err != nil {
+		return nil, err
 	}
+	labels := result.Labels
 	if err := ValidateLabels(labels); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
 	}
-	if p.MaxSize > 0 && labels != nil {
+	if maxSize > 0 && labels != nil {
 		encoded, err := json.Marshal(labels)
 		if err != nil {
 			return nil, err
 		}
-		if len(encoded) > p.MaxSize {
-			return nil, fmt.Errorf("%w (%d > %d bytes)", ErrLabelsTooLarge, len(encoded), p.MaxSize)
+		if len(encoded) > maxSize {
+			return nil, fmt.Errorf("%w (%d > %d bytes)", ErrLabelsTooLarge, len(encoded), maxSize)
 		}
 	}
 	return labels, nil
@@ -67,44 +75,4 @@ func decodeLabels(raw []byte, dst any) error {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	return d.Decode(dst)
-}
-
-func applyLabelMerge(current []byte, document jsontext.Value) (any, error) {
-	if document.Kind() != '{' {
-		return nil, errors.New("expected an object")
-	}
-	var patch, target map[string]any
-	if err := decodeLabels(document, &patch); err != nil {
-		return nil, err
-	}
-	for k := range patch {
-		if k != "Labels" {
-			return nil, errors.New("only Labels may be patched")
-		}
-	}
-	if err := decodeLabels(current, &target); err != nil {
-		return nil, err
-	}
-	mergeLabelValue(target, patch)
-	return target["Labels"], nil
-}
-
-// RFC 7396: only objects merge recursively; all other values replace.
-func mergeLabelValue(current, patch any) any {
-	obj, ok := patch.(map[string]any)
-	if !ok {
-		return patch
-	}
-	target, ok := current.(map[string]any)
-	if !ok {
-		target = make(map[string]any)
-	}
-	for k, v := range obj {
-		if v == nil {
-			delete(target, k)
-		} else {
-			target[k] = mergeLabelValue(target[k], v)
-		}
-	}
-	return target
 }

@@ -81,7 +81,7 @@ func (s *MongoTestSuite) TestPatchStoresExactInteger() {
 	t := s.T()
 	ctx := t.Context()
 	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, s.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":1000000000000000100.0}`)))
+	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`1000000000000000100.0`)}))
 	db := s.getMongoDB()
 	raw, err := db.client.Database(db.dbName).Collection(db.UsersTable()).FindOne(ctx, bson.M{"userid": "id"}).Raw()
 	require.NoError(t, err)
@@ -104,7 +104,8 @@ func (s *MongoTestSuite) TestUnrepresentablePatchedNumber() {
 	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: "original"}}))
 	before, err := s.GetUser(ctx, "id")
 	require.NoError(t, err)
-	err = s.PatchUserLabels(ctx, "id", mergeLabelsPatch(`{"Labels":{"nested":[12345678901234567890123456789012345]}}`))
+	comment := "changed comment"
+	err = s.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &comment, Labels: json.RawMessage(`{"nested":[12345678901234567890123456789012345]}`)})
 	require.ErrorIs(t, err, ErrInvalidLabelsPatch)
 	after, err := s.GetUser(ctx, "id")
 	require.NoError(t, err)

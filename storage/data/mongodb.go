@@ -387,14 +387,6 @@ func (db *MongoDB) BatchGetItems(ctx context.Context, itemIds []string, opts Get
 	return items, nil
 }
 
-func (db *MongoDB) PatchItemLabels(ctx context.Context, id string, patch LabelsPatch) error {
-	return db.patchLabels(ctx, db.ItemsTable(), "itemid", id, patch)
-}
-
-func (db *MongoDB) PatchUserLabels(ctx context.Context, id string, patch LabelsPatch) error {
-	return db.patchLabels(ctx, db.UsersTable(), "userid", id, patch)
-}
-
 // The driver's json.Number encoder falls back to a rounded BSON double for
 // decimal literals. Use doubles for exactly representable small integers
 // and Decimal128 for decimal/exponent input. unpack presents ordinary
@@ -415,7 +407,7 @@ func mongoLabelNumber(n json.Number) (any, error) {
 	return nil, fmt.Errorf("%w: number cannot be represented exactly in BSON", ErrInvalidLabelsPatch)
 }
 
-func (db *MongoDB) patchLabels(ctx context.Context, table, key, id string, patch LabelsPatch) error {
+func (db *MongoDB) modifyWithLabelMerge(ctx context.Context, table, key, id string, update bson.M, delta any, maxSize int) error {
 	c := db.client.Database(db.dbName).Collection(table)
 	for range 3 {
 		var row struct {
@@ -441,7 +433,7 @@ func (db *MongoDB) patchLabels(ctx context.Context, table, key, id string, patch
 			// Raw BSON preserves key order; $literal keeps data out of the expression.
 			filter["$expr"] = bson.M{"$eq": bson.A{"$labels", bson.M{"$literal": row.Labels}}}
 		}
-		labels, err := patch.Apply(unpack(current))
+		labels, err := mergeStoredLabels(unpack(current), delta, maxSize)
 		if err != nil {
 			return err
 		}
@@ -449,7 +441,9 @@ func (db *MongoDB) patchLabels(ctx context.Context, table, key, id string, patch
 		if err != nil {
 			return err
 		}
-		result, err := c.UpdateOne(ctx, filter, bson.M{"$set": bson.M{"labels": labels, "updateat": time.Now().UTC()}})
+		update["labels"] = labels
+		update["updateat"] = time.Now().UTC()
+		result, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
 		if err != nil {
 			return err
 		}
@@ -473,11 +467,14 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	if patch.Comment != nil {
 		update["comment"] = patch.Comment
 	}
-	if patch.Labels != nil {
-		update["labels"] = patch.Labels
-	}
 	if patch.Timestamp != nil {
 		update["timestamp"] = patch.Timestamp
+	}
+	if patch.Merge {
+		return db.modifyWithLabelMerge(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Labels, patch.MaxLabelsSize)
+	}
+	if patch.Labels != nil {
+		update["labels"] = patch.Labels
 	}
 	if len(update) == 0 {
 		return nil
@@ -710,11 +707,14 @@ func (db *MongoDB) BatchInsertUsers(ctx context.Context, users []User) error {
 func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
 	// create patch
 	update := bson.M{}
-	if patch.Labels != nil {
-		update["labels"] = patch.Labels
-	}
 	if patch.Comment != nil {
 		update["comment"] = patch.Comment
+	}
+	if patch.Merge {
+		return db.modifyWithLabelMerge(ctx, db.UsersTable(), "userid", userId, update, patch.Labels, patch.MaxLabelsSize)
+	}
+	if patch.Labels != nil {
+		update["labels"] = patch.Labels
 	}
 	if len(update) == 0 {
 		return nil

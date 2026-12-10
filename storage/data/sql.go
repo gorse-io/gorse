@@ -841,14 +841,6 @@ func (d *SQLDatabase) SearchItems(ctx context.Context, query string, n int) ([]S
 	return items, errors.WithStack(result.Err())
 }
 
-func (d *SQLDatabase) PatchItemLabels(ctx context.Context, id string, patch LabelsPatch) error {
-	return d.patchLabels(ctx, d.ItemsTable(), "item_id", id, patch)
-}
-
-func (d *SQLDatabase) PatchUserLabels(ctx context.Context, id string, patch LabelsPatch) error {
-	return d.patchLabels(ctx, d.UsersTable(), "user_id", id, patch)
-}
-
 // MySQL parses decimal/exponent tokens as doubles even when they denote an
 // integer. Emit integral tokens as integers where MySQL can store them, and
 // canonicalize other numbers for a comparison with the actual stored JSON.
@@ -863,7 +855,7 @@ func mysqlLabelNumber(n json.Number) (any, error) {
 	return json.Number(digits + "e" + strconv.FormatInt(exp, 10)), nil
 }
 
-func (d *SQLDatabase) patchLabels(ctx context.Context, table, key, id string, patch LabelsPatch) error {
+func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id string, attributes map[string]any, delta any, maxSize int) error {
 	return d.gormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row := tx.Table(table).Where(clause.Eq{Column: key, Value: id})
 		read := row.Session(&gorm.Session{}).Select("labels")
@@ -883,7 +875,7 @@ func (d *SQLDatabase) patchLabels(ctx context.Context, table, key, id string, pa
 			}
 			return err
 		}
-		labels, err := patch.Apply(json.RawMessage(current))
+		labels, err := mergeStoredLabels(json.RawMessage(current), delta, maxSize)
 		if err != nil {
 			return err
 		}
@@ -909,12 +901,14 @@ func (d *SQLDatabase) patchLabels(ctx context.Context, table, key, id string, pa
 			// by SQLite's JSON functions when it is stored as a BLOB.
 			value = append([]byte{'\n'}, encoded...)
 		}
-		if err = row.Updates(map[string]any{"labels": value, "update_at": time.Now().UTC()}).Error; err != nil || !verifyNumbers {
+		attributes["labels"] = value
+		attributes["update_at"] = time.Now().UTC()
+		if err = row.Updates(attributes).Error; err != nil || !verifyNumbers {
 			return err
 		}
 		// MySQL's JSON parser and formatter can round differently from Go.
 		// Verify under the existing row lock; returning an error rolls back
-		// both the labels and their write timestamp.
+		// the entire modification, including its write timestamp.
 		var raw []byte
 		if err = read.Row().Scan(&raw); err != nil {
 			return err
@@ -937,11 +931,11 @@ func (d *SQLDatabase) patchLabels(ctx context.Context, table, key, id string, pa
 // ModifyItem modify an item in MySQL.
 func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
 	// ignore empty patch
-	if patch.IsHidden == nil && patch.Categories == nil && patch.Labels == nil && patch.Comment == nil && patch.Timestamp == nil {
+	if !patch.Merge && patch.IsHidden == nil && patch.Categories == nil && patch.Labels == nil && patch.Comment == nil && patch.Timestamp == nil {
 		log.Logger().Debug("empty item patch")
 		return nil
 	}
-	attributes := map[string]any{"update_at": time.Now().UTC()}
+	attributes := map[string]any{}
 	if patch.IsHidden != nil {
 		if *patch.IsHidden {
 			attributes["is_hidden"] = 1
@@ -956,13 +950,17 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 	if patch.Comment != nil {
 		attributes["comment"] = *patch.Comment
 	}
+	if patch.Timestamp != nil {
+		attributes["time_stamp"] = d.normalizeTimestampForWrite(*patch.Timestamp)
+	}
+	if patch.Merge {
+		return d.modifyWithLabelMerge(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels, patch.MaxLabelsSize)
+	}
 	if patch.Labels != nil {
 		text, _ := jsonutil.Marshal(patch.Labels)
 		attributes["labels"] = string(text)
 	}
-	if patch.Timestamp != nil {
-		attributes["time_stamp"] = d.normalizeTimestampForWrite(*patch.Timestamp)
-	}
+	attributes["update_at"] = time.Now().UTC()
 	err := d.gormDB.WithContext(ctx).Model(&SQLItem{ItemId: itemId}).Updates(attributes).Error
 	return errors.WithStack(err)
 }
@@ -1177,18 +1175,22 @@ func (d *SQLDatabase) GetUser(ctx context.Context, userId string) (User, error) 
 // ModifyUser modify a user in MySQL.
 func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
 	// ignore empty patch
-	if patch.Labels == nil && patch.Comment == nil {
+	if !patch.Merge && patch.Labels == nil && patch.Comment == nil {
 		log.Logger().Debug("empty user patch")
 		return nil
 	}
-	attributes := map[string]any{"update_at": time.Now().UTC()}
+	attributes := map[string]any{}
 	if patch.Comment != nil {
 		attributes["comment"] = *patch.Comment
+	}
+	if patch.Merge {
+		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels, patch.MaxLabelsSize)
 	}
 	if patch.Labels != nil {
 		text, _ := jsonutil.Marshal(patch.Labels)
 		attributes["labels"] = string(text)
 	}
+	attributes["update_at"] = time.Now().UTC()
 	err := d.gormDB.WithContext(ctx).Model(&SQLUser{UserId: userId}).Updates(attributes).Error
 	return errors.WithStack(err)
 }

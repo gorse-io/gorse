@@ -93,11 +93,14 @@ type ScoredItem struct {
 
 // ItemPatch is the modification on an item.
 type ItemPatch struct {
-	IsHidden   *bool
-	Categories []string
-	Timestamp  *time.Time
-	Labels     any
-	Comment    *string
+	// Merge applies RFC 7396 to Labels rather than replacing them.
+	Merge         bool `json:"-"`
+	MaxLabelsSize int  `json:"-"` // limit the merged value; zero disables the limit
+	IsHidden      *bool
+	Categories    []string
+	Timestamp     *time.Time
+	Labels        any
+	Comment       *string
 }
 
 // User stores meta data about user.
@@ -111,8 +114,11 @@ type User struct {
 
 // UserPatch is the modification on a user.
 type UserPatch struct {
-	Labels  any
-	Comment *string
+	// Merge applies RFC 7396 to Labels rather than replacing them.
+	Merge         bool `json:"-"`
+	MaxLabelsSize int  `json:"-"` // limit the merged value; zero disables the limit
+	Labels        any
+	Comment       *string
 }
 
 // FeedbackKey identifies feedback.
@@ -251,7 +257,6 @@ type Database interface {
 	GetItem(ctx context.Context, itemId string) (Item, error)
 	SearchItems(ctx context.Context, query string, n int) ([]ScoredItem, error)
 	ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error
-	PatchItemLabels(ctx context.Context, itemId string, patch LabelsPatch) error
 	GetItems(ctx context.Context, cursor string, n int, beginTime *time.Time) (string, []Item, error)
 	GetLatestItems(ctx context.Context, n int, categories []string, after *time.Time) ([]Item, error)
 	GetItemFeedback(ctx context.Context, itemId string, feedbackTypes ...string) ([]Feedback, error)
@@ -259,7 +264,6 @@ type Database interface {
 	DeleteUser(ctx context.Context, userId string) error
 	GetUser(ctx context.Context, userId string) (User, error)
 	ModifyUser(ctx context.Context, userId string, patch UserPatch) error
-	PatchUserLabels(ctx context.Context, userId string, patch LabelsPatch) error
 	GetUsers(ctx context.Context, cursor string, n int) (string, []User, error)
 	GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
 	GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error)

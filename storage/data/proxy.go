@@ -227,24 +227,33 @@ func (p *ProxyServer) SearchItems(ctx context.Context, in *protocol.SearchItemsR
 }
 
 func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemRequest) (*protocol.ModifyItemResponse, error) {
-	var labels any
-	if in.Patch.Labels != nil {
-		err := json.Unmarshal(in.Patch.Labels, &labels)
-		if err != nil {
-			return nil, err
-		}
+	if in.GetPatch() == nil {
+		return nil, status.Error(codes.InvalidArgument, "missing patch")
+	}
+	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge, in.Patch.MaxLabelsSize)
+	if err != nil {
+		return nil, err
 	}
 	var timestamp *time.Time
 	if in.Patch.Timestamp != nil {
 		timestamp = new(in.Patch.Timestamp.AsTime())
 	}
-	err := p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
-		IsHidden:   in.Patch.IsHidden,
-		Categories: in.Patch.Categories,
-		Labels:     labels,
-		Comment:    in.Patch.Comment,
-		Timestamp:  timestamp,
+	categories := in.Patch.Categories
+	if in.Patch.Merge && in.Patch.ClearCategories && len(categories) == 0 {
+		categories = []string{}
+	}
+	err = p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
+		Merge:         in.Patch.Merge,
+		MaxLabelsSize: int(in.Patch.MaxLabelsSize),
+		IsHidden:      in.Patch.IsHidden,
+		Categories:    categories,
+		Labels:        labels,
+		Comment:       in.Patch.Comment,
+		Timestamp:     timestamp,
 	})
+	if in.Patch.Merge {
+		err = labelsPatchServerError(err)
+	}
 	return &protocol.ModifyItemResponse{}, err
 }
 
@@ -338,17 +347,22 @@ func (p *ProxyServer) GetUser(ctx context.Context, in *protocol.GetUserRequest) 
 }
 
 func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserRequest) (*protocol.ModifyUserResponse, error) {
-	var labels any
-	if in.Patch.Labels != nil {
-		err := json.Unmarshal(in.Patch.Labels, &labels)
-		if err != nil {
-			return nil, err
-		}
+	if in.GetPatch() == nil {
+		return nil, status.Error(codes.InvalidArgument, "missing patch")
 	}
-	err := p.database.ModifyUser(ctx, in.UserId, UserPatch{
-		Labels:  labels,
-		Comment: in.Patch.Comment,
+	labels, err := decodePatchLabels(in.Patch.Labels, in.Patch.Merge, in.Patch.MaxLabelsSize)
+	if err != nil {
+		return nil, err
+	}
+	err = p.database.ModifyUser(ctx, in.UserId, UserPatch{
+		Merge:         in.Patch.Merge,
+		MaxLabelsSize: int(in.Patch.MaxLabelsSize),
+		Labels:        labels,
+		Comment:       in.Patch.Comment,
 	})
+	if in.Patch.Merge {
+		err = labelsPatchServerError(err)
+	}
 	return &protocol.ModifyUserResponse{}, err
 }
 
@@ -599,35 +613,36 @@ var labelsPatchErrors = [...]struct {
 	{ErrLabelsConflict, codes.Aborted},
 }
 
-func serveLabelsPatch(ctx context.Context, in *protocol.PatchLabelsRequest, apply func(context.Context, string, LabelsPatch) error) (*protocol.PatchLabelsResponse, error) {
-	limit := int(in.MaxSize)
-	var err error
-	if int64(limit) != in.MaxSize {
-		err = fmt.Errorf("%w: max_size is out of range", ErrInvalidLabelsPatch)
-	} else {
-		err = apply(ctx, in.Id, LabelsPatch{Document: in.Document, MaxSize: limit})
+func decodePatchLabels(raw []byte, merge bool, limit int64) (any, error) {
+	if merge && int64(int(limit)) != limit {
+		return nil, labelsPatchServerError(fmt.Errorf("%w: max_labels_size is out of range", ErrInvalidLabelsPatch))
 	}
+	if raw == nil {
+		return nil, nil
+	}
+	if merge {
+		// The backend needs the JSON value, including explicit null and exact numbers.
+		return json.RawMessage(raw), nil
+	}
+	var labels any
+	err := json.Unmarshal(raw, &labels)
+	return labels, err
+}
+
+func labelsPatchServerError(err error) error {
 	if err == nil {
-		return &protocol.PatchLabelsResponse{}, nil
+		return nil
 	}
 	for _, kind := range labelsPatchErrors {
 		if errors.Is(err, kind.err) {
 			st, detailErr := status.New(kind.code, err.Error()).WithDetails(&protocol.LabelsPatchError{})
 			if detailErr != nil {
-				return nil, detailErr
+				return detailErr
 			}
-			return nil, st.Err()
+			return st.Err()
 		}
 	}
-	return nil, err
-}
-
-func (p *ProxyServer) PatchUserLabels(ctx context.Context, in *protocol.PatchLabelsRequest) (*protocol.PatchLabelsResponse, error) {
-	return serveLabelsPatch(ctx, in, p.database.PatchUserLabels)
-}
-
-func (p *ProxyServer) PatchItemLabels(ctx context.Context, in *protocol.PatchLabelsRequest) (*protocol.PatchLabelsResponse, error) {
-	return serveLabelsPatch(ctx, in, p.database.PatchItemLabels)
+	return err
 }
 
 type ProxyClient struct {
@@ -640,8 +655,23 @@ func NewProxyClient(conn *grpc.ClientConn) *ProxyClient {
 	}
 }
 
-func labelsPatchRequest(id string, patch LabelsPatch) *protocol.PatchLabelsRequest {
-	return &protocol.PatchLabelsRequest{Id: id, Document: patch.Document, MaxSize: int64(patch.MaxSize)}
+func encodePatchLabels(labels any, merge bool) ([]byte, error) {
+	if labels == nil {
+		return nil, nil
+	}
+	if raw, ok := labels.(json.RawMessage); merge && ok && raw != nil {
+		// Keep the HTTP value verbatim. HTML escaping can expand a valid request
+		// beyond the gRPC message limit, and zero-length bytes mean omitted.
+		if len(raw) == 0 {
+			return nil, fmt.Errorf("%w: empty label value", ErrInvalidLabelsPatch)
+		}
+		return raw, nil
+	}
+	raw, err := json.Marshal(labels)
+	if err != nil && merge {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
+	}
+	return raw, err
 }
 
 func labelsPatchClientError(err error) error {
@@ -660,16 +690,6 @@ func labelsPatchClientError(err error) error {
 		}
 	}
 	return err
-}
-
-func (p ProxyClient) PatchUserLabels(ctx context.Context, id string, patch LabelsPatch) error {
-	_, err := p.DataStoreClient.PatchUserLabels(ctx, labelsPatchRequest(id, patch))
-	return labelsPatchClientError(err)
-}
-
-func (p ProxyClient) PatchItemLabels(ctx context.Context, id string, patch LabelsPatch) error {
-	_, err := p.DataStoreClient.PatchItemLabels(ctx, labelsPatchRequest(id, patch))
-	return labelsPatchClientError(err)
 }
 
 func (p ProxyClient) Init() error {
@@ -837,28 +857,30 @@ func (p ProxyClient) GetLatestItems(ctx context.Context, n int, categories []str
 }
 
 func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
-	var labels []byte
-	if patch.Labels != nil {
-		var err error
-		labels, err = json.Marshal(patch.Labels)
-		if err != nil {
-			return err
-		}
+	labels, err := encodePatchLabels(patch.Labels, patch.Merge)
+	if err != nil {
+		return err
 	}
 	var timestamp *timestamppb.Timestamp
 	if patch.Timestamp != nil {
 		timestamp = timestamppb.New(*patch.Timestamp)
 	}
-	_, err := p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
+	_, err = p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
 		ItemId: itemId,
 		Patch: &protocol.ItemPatch{
-			IsHidden:   patch.IsHidden,
-			Categories: patch.Categories,
-			Labels:     labels,
-			Comment:    patch.Comment,
-			Timestamp:  timestamp,
+			ClearCategories: patch.Merge && patch.Categories != nil && len(patch.Categories) == 0,
+			Merge:           patch.Merge,
+			MaxLabelsSize:   int64(patch.MaxLabelsSize),
+			IsHidden:        patch.IsHidden,
+			Categories:      patch.Categories,
+			Labels:          labels,
+			Comment:         patch.Comment,
+			Timestamp:       timestamp,
 		},
 	})
+	if patch.Merge {
+		return labelsPatchClientError(err)
+	}
 	return err
 }
 
@@ -953,21 +975,22 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 }
 
 func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
-	var labels []byte
-	if patch.Labels != nil {
-		var err error
-		labels, err = json.Marshal(patch.Labels)
-		if err != nil {
-			return err
-		}
+	labels, err := encodePatchLabels(patch.Labels, patch.Merge)
+	if err != nil {
+		return err
 	}
-	_, err := p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
+	_, err = p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
 		UserId: userId,
 		Patch: &protocol.UserPatch{
-			Labels:  labels,
-			Comment: patch.Comment,
+			Merge:         patch.Merge,
+			MaxLabelsSize: int64(patch.MaxLabelsSize),
+			Labels:        labels,
+			Comment:       patch.Comment,
 		},
 	})
+	if patch.Merge {
+		return labelsPatchClientError(err)
+	}
 	return err
 }
 
