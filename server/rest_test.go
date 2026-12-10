@@ -104,6 +104,280 @@ func (suite *ServerTestSuite) marshal(v any) string {
 	return string(s)
 }
 
+func (suite *ServerTestSuite) TestPatchUserLabels() {
+	ctx := suite.T().Context()
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/user").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"UserId":  "label-test",
+			"Labels":  map[string]string{"keep": "ok", "old": "remove"},
+			"Comment": "unchanged",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err := suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "old": "remove"}, user.Labels)
+	suite.Equal("unchanged", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"Labels":  map[string]any{"old": nil, "tags": []string{"one"}},
+			"Comment": "updated",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON([]map[string]string{{"op": "remove", "path": "/Labels/keep"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": true}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test-missing").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]any{}}).
+		Expect(suite.T()).
+		Status(http.StatusNotFound).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"replacement": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"replacement": "yes"}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"second": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	user, err = suite.DataClient.GetUser(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"second": "yes"}, user.Labels)
+	suite.Equal("updated", user.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "invalid").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/user/label-test").
+		Query("mergeLabels", "true").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+}
+
+func (suite *ServerTestSuite) TestPatchItemLabels() {
+	ctx := suite.T().Context()
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/item").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"ItemId":  "label-test",
+			"Labels":  map[string]string{"keep": "ok", "old": "remove"},
+			"Comment": "unchanged",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{
+			"Labels":  map[string]any{"old": nil, "tags": []string{"one"}},
+			"Comment": "updated",
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err := suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON([]map[string]string{{"op": "remove", "path": "/Labels/keep"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": true}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err = suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"keep": "ok", "tags": []any{"one"}}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test-missing").
+		Query("mergeLabels", "true").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]any{}}).
+		Expect(suite.T()).
+		Status(http.StatusNotFound).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"replacement": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err = suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"replacement": "yes"}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"second": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		End()
+	item, err = suite.DataClient.GetItem(ctx, "label-test")
+	suite.Require().NoError(err)
+	suite.Equal(map[string]any{"second": "yes"}, item.Labels)
+	suite.Equal("updated", item.Comment)
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "invalid").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+
+	apitest.New().
+		Handler(suite.handler).
+		Patch("/api/item/label-test").
+		Query("mergeLabels", "true").
+		Query("mergeLabels", "false").
+		Header("X-API-Key", apiKey).
+		JSON(map[string]any{"Labels": map[string]string{"unexpected": "yes"}}).
+		Expect(suite.T()).
+		Status(http.StatusBadRequest).
+		End()
+}
+
 func (suite *ServerTestSuite) TestRequestEvent() {
 	type requestEvent struct {
 		timestamp time.Time

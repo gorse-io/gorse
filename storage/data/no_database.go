@@ -175,11 +175,11 @@ func (NoDatabase) GetFeedbackStream(_ context.Context, _ int, _ ...ScanOption) (
 	return feedbackChan, errChan
 }
 
-func (d NoDatabase) ModifyItem(_ context.Context, _ string, _ ItemPatch) error {
+func (d NoDatabase) ModifyItem(_ context.Context, _ string, _ ItemPatch, _ bool) error {
 	return storage.ErrNoDatabase
 }
 
-func (d NoDatabase) ModifyUser(_ context.Context, _ string, _ UserPatch) error {
+func (d NoDatabase) ModifyUser(_ context.Context, _ string, _ UserPatch, _ bool) error {
 	return storage.ErrNoDatabase
 }
 

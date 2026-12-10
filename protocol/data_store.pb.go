@@ -152,10 +152,12 @@ func (x *FeedbackTypeExpression) GetValue() float64 {
 }
 
 type UserPatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Labels        []byte                 `protobuf:"bytes,1,opt,name=labels,proto3" json:"labels,omitempty"`
-	Comment       *string                `protobuf:"bytes,2,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
-	Subscribe     []string               `protobuf:"bytes,3,rep,name=subscribe,proto3" json:"subscribe,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// JSON-encoded Labels value. With merge_labels=true, apply it as an RFC 7396 merge patch.
+	Labels        []byte   `protobuf:"bytes,1,opt,name=labels,proto3" json:"labels,omitempty"`
+	Comment       *string  `protobuf:"bytes,2,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
+	Subscribe     []string `protobuf:"bytes,3,rep,name=subscribe,proto3" json:"subscribe,omitempty"`
+	MergeLabels   bool     `protobuf:"varint,4,opt,name=merge_labels,json=mergeLabels,proto3" json:"merge_labels,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -211,13 +213,22 @@ func (x *UserPatch) GetSubscribe() []string {
 	return nil
 }
 
+func (x *UserPatch) GetMergeLabels() bool {
+	if x != nil {
+		return x.MergeLabels
+	}
+	return false
+}
+
 type ItemPatch struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	IsHidden      *bool                  `protobuf:"varint,1,opt,name=is_hidden,json=isHidden,proto3,oneof" json:"is_hidden,omitempty"`
-	Categories    []string               `protobuf:"bytes,2,rep,name=categories,proto3" json:"categories,omitempty"`
-	Timestamp     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3,oneof" json:"timestamp,omitempty"`
-	Labels        []byte                 `protobuf:"bytes,4,opt,name=labels,proto3" json:"labels,omitempty"`
-	Comment       *string                `protobuf:"bytes,5,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	IsHidden   *bool                  `protobuf:"varint,1,opt,name=is_hidden,json=isHidden,proto3,oneof" json:"is_hidden,omitempty"`
+	Categories []string               `protobuf:"bytes,2,rep,name=categories,proto3" json:"categories,omitempty"`
+	Timestamp  *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=timestamp,proto3,oneof" json:"timestamp,omitempty"`
+	// JSON-encoded Labels value. With merge_labels=true, apply it as an RFC 7396 merge patch.
+	Labels        []byte  `protobuf:"bytes,4,opt,name=labels,proto3" json:"labels,omitempty"`
+	Comment       *string `protobuf:"bytes,5,opt,name=comment,proto3,oneof" json:"comment,omitempty"`
+	MergeLabels   bool    `protobuf:"varint,6,opt,name=merge_labels,json=mergeLabels,proto3" json:"merge_labels,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -285,6 +296,13 @@ func (x *ItemPatch) GetComment() string {
 		return *x.Comment
 	}
 	return ""
+}
+
+func (x *ItemPatch) GetMergeLabels() bool {
+	if x != nil {
+		return x.MergeLabels
+	}
+	return false
 }
 
 type ScanOptions struct {
@@ -2807,13 +2825,14 @@ const file_data_store_proto_rawDesc = "" +
 	"\x16FeedbackTypeExpression\x12#\n" +
 	"\rfeedback_type\x18\x01 \x01(\tR\ffeedbackType\x12A\n" +
 	"\x0fexpression_type\x18\x02 \x01(\x0e2\x18.protocol.ExpressionTypeR\x0eexpressionType\x12\x14\n" +
-	"\x05value\x18\x03 \x01(\x01R\x05value\"l\n" +
+	"\x05value\x18\x03 \x01(\x01R\x05value\"\x8f\x01\n" +
 	"\tUserPatch\x12\x16\n" +
 	"\x06labels\x18\x01 \x01(\fR\x06labels\x12\x1d\n" +
 	"\acomment\x18\x02 \x01(\tH\x00R\acomment\x88\x01\x01\x12\x1c\n" +
-	"\tsubscribe\x18\x03 \x03(\tR\tsubscribeB\n" +
+	"\tsubscribe\x18\x03 \x03(\tR\tsubscribe\x12!\n" +
+	"\fmerge_labels\x18\x04 \x01(\bR\vmergeLabelsB\n" +
 	"\n" +
-	"\b_comment\"\xeb\x01\n" +
+	"\b_comment\"\x8e\x02\n" +
 	"\tItemPatch\x12 \n" +
 	"\tis_hidden\x18\x01 \x01(\bH\x00R\bisHidden\x88\x01\x01\x12\x1e\n" +
 	"\n" +
@@ -2821,7 +2840,8 @@ const file_data_store_proto_rawDesc = "" +
 	"categories\x12=\n" +
 	"\ttimestamp\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampH\x01R\ttimestamp\x88\x01\x01\x12\x16\n" +
 	"\x06labels\x18\x04 \x01(\fR\x06labels\x12\x1d\n" +
-	"\acomment\x18\x05 \x01(\tH\x02R\acomment\x88\x01\x01B\f\n" +
+	"\acomment\x18\x05 \x01(\tH\x02R\acomment\x88\x01\x01\x12!\n" +
+	"\fmerge_labels\x18\x06 \x01(\bR\vmergeLabelsB\f\n" +
 	"\n" +
 	"_is_hiddenB\f\n" +
 	"\n" +
