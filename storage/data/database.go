@@ -18,8 +18,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
-	"fmt"
 	"reflect"
 	"sort"
 	"strings"
@@ -77,41 +75,28 @@ func ValidateLabels(o any) error {
 	}
 }
 
-var (
-	ErrInvalidLabelsPatch = errors.New("invalid labels patch")
-	ErrLabelsConflict     = errors.New("labels patch conflict")
-)
-
-// mergeStoredLabels distinguishes omitted Labels (nil) from an explicit JSON
-// null (json.RawMessage("null")). Decode into a fresh tree so neither caller's
-// value is mutated and numeric tokens are not converted through float64.
-func mergeStoredLabels(current, delta any) (any, error) {
-	// Wrap the value in an object so null, scalar and array labels use the
-	// same merge path as object labels. The wire payload is the value alone.
-	type envelope struct{ Labels any }
-	raw, err := json.Marshal(envelope{current})
-	if err != nil {
-		return nil, err
+func MergeLabels(current []byte, delta any) (any, error) {
+	if len(current) == 0 {
+		return delta, nil
 	}
 	if delta != nil {
-		patch, err := json.Marshal(envelope{delta})
-		if err != nil || !jsontext.Value(patch).IsValid() {
-			return nil, fmt.Errorf("%w: malformed label value", ErrInvalidLabelsPatch)
-		}
-		raw, err = jsonpatch.MergePatch(raw, patch)
+		patch, err := json.Marshal(delta)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
+			return nil, errors.WithStack(err)
+		}
+		current, err = jsonpatch.MergePatch(current, patch)
+		if err != nil {
+			return nil, errors.WithStack(err)
 		}
 	}
-	var result envelope
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	var labels any
+	decoder := json.NewDecoder(bytes.NewReader(current))
 	decoder.UseNumber()
-	if err := decoder.Decode(&result); err != nil {
+	if err := decoder.Decode(&labels); err != nil {
 		return nil, err
 	}
-	labels := result.Labels
 	if err := ValidateLabels(labels); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrInvalidLabelsPatch, err)
+		return nil, errors.WithStack(err)
 	}
 	return labels, nil
 }
@@ -136,8 +121,6 @@ type ScoredItem struct {
 
 // ItemPatch is the modification on an item.
 type ItemPatch struct {
-	// Merge applies RFC 7396 to Labels rather than replacing them.
-	Merge      bool `json:"-"`
 	IsHidden   *bool
 	Categories []string
 	Timestamp  *time.Time
@@ -156,8 +139,6 @@ type User struct {
 
 // UserPatch is the modification on a user.
 type UserPatch struct {
-	// Merge applies RFC 7396 to Labels rather than replacing them.
-	Merge   bool `json:"-"`
 	Labels  any
 	Comment *string
 }
@@ -297,14 +278,16 @@ type Database interface {
 	DeleteItem(ctx context.Context, itemId string) error
 	GetItem(ctx context.Context, itemId string) (Item, error)
 	SearchItems(ctx context.Context, query string, n int) ([]ScoredItem, error)
-	ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error
+	// ModifyItem applies an RFC 7396 merge patch to Labels when merge is true.
+	ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error
 	GetItems(ctx context.Context, cursor string, n int, beginTime *time.Time) (string, []Item, error)
 	GetLatestItems(ctx context.Context, n int, categories []string, after *time.Time) ([]Item, error)
 	GetItemFeedback(ctx context.Context, itemId string, feedbackTypes ...string) ([]Feedback, error)
 	BatchInsertUsers(ctx context.Context, users []User) error
 	DeleteUser(ctx context.Context, userId string) error
 	GetUser(ctx context.Context, userId string) (User, error)
-	ModifyUser(ctx context.Context, userId string, patch UserPatch) error
+	// ModifyUser applies an RFC 7396 merge patch to Labels when merge is true.
+	ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error
 	GetUsers(ctx context.Context, cursor string, n int) (string, []User, error)
 	GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
 	GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error)

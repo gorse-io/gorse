@@ -18,7 +18,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -832,41 +831,52 @@ func (d *SQLDatabase) SearchItems(ctx context.Context, query string, n int) ([]S
 	return items, errors.WithStack(result.Err())
 }
 
-func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id string, attributes map[string]any, delta any) error {
-	return d.gormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+func (d *SQLDatabase) modify(ctx context.Context, table, key, id string, attributes map[string]any, labels any, merge bool) error {
+	db := d.gormDB.WithContext(ctx)
+	hasLabels := labels != nil
+	update := func(tx *gorm.DB) error {
 		row := tx.Table(table).Where(clause.Eq{Column: key, Value: id})
-		read := row.Session(&gorm.Session{}).Select("labels")
-		if d.driver == SQLite {
-			// SQLite has no FOR UPDATE. Start a write transaction before the
-			// read, without touching any rows or firing update triggers.
-			if err := tx.Table(table).Where("1 = 0").UpdateColumn("labels", gorm.Expr("labels")).Error; err != nil {
+		if merge && hasLabels {
+			read := row.Session(&gorm.Session{}).Select("labels")
+			if d.driver == SQLite {
+				// SQLite has no FOR UPDATE. Start a write transaction before the
+				// read, without touching any rows or firing update triggers.
+				if err := tx.Table(table).Where("1 = 0").UpdateColumn("labels", gorm.Expr("labels")).Error; err != nil {
+					return err
+				}
+			} else {
+				read = read.Clauses(clause.Locking{Strength: "UPDATE"})
+			}
+			var current []byte
+			if err := read.Row().Scan(&current); err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return fmt.Errorf("%s %s: %w", key, id, storage.ErrNotFound)
+				}
 				return err
 			}
-		} else {
-			read = read.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		var current []byte
-		if err := read.Row().Scan(&current); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("%s %s: %w", key, id, storage.ErrNotFound)
+			merged, err := MergeLabels(current, labels)
+			if err != nil {
+				return err
 			}
-			return err
+			labels = merged
 		}
-		labels, err := mergeStoredLabels(json.RawMessage(current), delta)
-		if err != nil {
-			return err
+		if hasLabels {
+			encoded, err := jsonutil.Marshal(labels)
+			if err != nil {
+				return err
+			}
+			attributes["labels"] = string(encoded)
 		}
-		encoded, err := jsonutil.Marshal(labels)
-		if err != nil {
-			return err
-		}
-		attributes["labels"] = string(encoded)
 		return row.Updates(attributes).Error
-	})
+	}
+	if merge && hasLabels {
+		return db.Transaction(update)
+	}
+	return errors.WithStack(update(db))
 }
 
 // ModifyItem modify an item in MySQL.
-func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
+func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error {
 	// ignore empty patch
 	if patch.IsHidden == nil && patch.Categories == nil && patch.Labels == nil && patch.Comment == nil && patch.Timestamp == nil {
 		log.Logger().Debug("empty item patch")
@@ -891,15 +901,7 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 	if patch.Timestamp != nil {
 		attributes["time_stamp"] = d.normalizeTimestampForWrite(*patch.Timestamp)
 	}
-	if patch.Merge && patch.Labels != nil {
-		return d.modifyWithLabelMerge(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels)
-	}
-	if patch.Labels != nil {
-		text, _ := jsonutil.Marshal(patch.Labels)
-		attributes["labels"] = string(text)
-	}
-	err := d.gormDB.WithContext(ctx).Model(&SQLItem{ItemId: itemId}).Updates(attributes).Error
-	return errors.WithStack(err)
+	return d.modify(ctx, d.ItemsTable(), "item_id", itemId, attributes, patch.Labels, merge)
 }
 
 // GetItems returns items from MySQL.
@@ -1106,7 +1108,7 @@ func (d *SQLDatabase) GetUser(ctx context.Context, userId string) (User, error) 
 }
 
 // ModifyUser modify a user in MySQL.
-func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
+func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error {
 	// ignore empty patch
 	if patch.Labels == nil && patch.Comment == nil {
 		log.Logger().Debug("empty user patch")
@@ -1117,15 +1119,7 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 		attributes["comment"] = *patch.Comment
 	}
 
-	if patch.Merge && patch.Labels != nil {
-		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels)
-	}
-	if patch.Labels != nil {
-		text, _ := jsonutil.Marshal(patch.Labels)
-		attributes["labels"] = string(text)
-	}
-	err := d.gormDB.WithContext(ctx).Model(&SQLUser{UserId: userId}).Updates(attributes).Error
-	return errors.WithStack(err)
+	return d.modify(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels, merge)
 }
 
 // GetUsers returns users from MySQL.

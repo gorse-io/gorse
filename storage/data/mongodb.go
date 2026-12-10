@@ -15,6 +15,9 @@
 package data
 
 import (
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -405,7 +408,11 @@ func (db *MongoDB) modify(ctx context.Context, table, key, id string, update bso
 			// Raw BSON preserves key order; $literal keeps data out of the expression.
 			filter["$expr"] = bson.M{"$eq": bson.A{"$labels", bson.M{"$literal": row.Labels}}}
 		}
-		labels, err := mergeStoredLabels(unpack(current), update["labels"])
+		raw, err := json.Marshal(unpack(current))
+		if err != nil {
+			return err
+		}
+		labels, err := MergeLabels(raw, update["labels"])
 		if err != nil {
 			return err
 		}
@@ -417,13 +424,13 @@ func (db *MongoDB) modify(ctx context.Context, table, key, id string, update bso
 		return errors.WithStack(err)
 	}
 	if mergeLabels && result.MatchedCount == 0 {
-		return ErrLabelsConflict
+		return status.Error(codes.Aborted, "labels changed during merge")
 	}
 	return nil
 }
 
 // ModifyItem modify an item in MongoDB.
-func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
+func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error {
 	// create update
 	update := bson.M{}
 	if patch.IsHidden != nil {
@@ -444,7 +451,7 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	if len(update) == 0 {
 		return nil
 	}
-	return db.modify(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Merge)
+	return db.modify(ctx, db.ItemsTable(), "itemid", itemId, update, merge)
 }
 
 // DeleteItem deletes a item from MongoDB.
@@ -665,7 +672,7 @@ func (db *MongoDB) BatchInsertUsers(ctx context.Context, users []User) error {
 }
 
 // ModifyUser modify a user in MongoDB.
-func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
+func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error {
 	// create patch
 	update := bson.M{}
 	if patch.Labels != nil {
@@ -677,7 +684,7 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 	if len(update) == 0 {
 		return nil
 	}
-	return db.modify(ctx, db.UsersTable(), "userid", userId, update, patch.Merge)
+	return db.modify(ctx, db.UsersTable(), "userid", userId, update, merge)
 }
 
 // DeleteUser deletes a user from MongoDB.

@@ -1380,11 +1380,11 @@ func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Respo
 			log.ResponseLogger(resp).Warn("failed to cache modification time after labels patch", zap.Error(err))
 		}
 		Ok(resp, Success{RowAffected: 1})
-	case errors.Is(err, data.ErrInvalidLabelsPatch), status.Code(err) == codes.InvalidArgument:
+	case status.Code(err) == codes.InvalidArgument:
 		BadRequest(resp, err)
 	case errors.Is(err, storage.ErrNotFound), status.Code(err) == codes.NotFound:
 		PageNotFound(resp, err)
-	case errors.Is(err, data.ErrLabelsConflict), status.Code(err) == codes.Aborted:
+	case status.Code(err) == codes.Aborted:
 		Error(resp, http.StatusConflict, err)
 	default:
 		InternalServerError(resp, err)
@@ -1401,7 +1401,7 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	userId := request.PathParameter("user-id")
 	// modify user
 	if s.handleLabelsPatch(request, response, userId, cache.LastModifyUserTime, func(ctx context.Context, labels any) error {
-		return s.DataClient.ModifyUser(ctx, userId, data.UserPatch{Labels: labels, Merge: true})
+		return s.DataClient.ModifyUser(ctx, userId, data.UserPatch{Labels: labels}, true)
 	}) {
 		return
 	}
@@ -1425,7 +1425,7 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 			return
 		}
 	}
-	if err := s.DataClient.ModifyUser(ctx, userId, patch); err != nil {
+	if err := s.DataClient.ModifyUser(ctx, userId, patch, false); err != nil {
 		InternalServerError(response, err)
 		return
 	}
@@ -1728,7 +1728,7 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 	}
 	itemId := request.PathParameter("item-id")
 	if s.handleLabelsPatch(request, response, itemId, cache.LastModifyItemTime, func(ctx context.Context, labels any) error {
-		return s.DataClient.ModifyItem(ctx, itemId, data.ItemPatch{Labels: labels, Merge: true})
+		return s.DataClient.ModifyItem(ctx, itemId, data.ItemPatch{Labels: labels}, true)
 	}) {
 		return
 	}
@@ -1773,7 +1773,7 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		}
 	}
 	// modify item
-	if err := s.DataClient.ModifyItem(ctx, itemId, patch); err != nil {
+	if err := s.DataClient.ModifyItem(ctx, itemId, patch, false); err != nil {
 		InternalServerError(response, err)
 		return
 	}

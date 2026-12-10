@@ -15,6 +15,9 @@
 package data
 
 import (
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -59,22 +62,22 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	require.NoError(t, err)
 
 	// Without labels, merge has the ordinary no-op behavior on a missing record.
-	require.NoError(t, suite.ModifyUser(ctx, "missing", UserPatch{Merge: true, Comment: &beforeUser.Comment}))
-	require.NoError(t, suite.ModifyItem(ctx, "missing", ItemPatch{Merge: true, Comment: &beforeItem.Comment}))
+	require.NoError(t, suite.ModifyUser(ctx, "missing", UserPatch{Comment: &beforeUser.Comment}, true))
+	require.NoError(t, suite.ModifyItem(ctx, "missing", ItemPatch{Comment: &beforeItem.Comment}, true))
 	// An empty patch must not advance the write time.
-	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Merge: true}))
-	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Merge: true}))
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{}, true))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{}, true))
 
 	clear := json.RawMessage(`null`)
-	require.ErrorIs(t, suite.ModifyUser(ctx, "missing", UserPatch{Merge: true, Labels: clear}), storage.ErrNotFound)
-	require.ErrorIs(t, suite.ModifyItem(ctx, "missing", ItemPatch{Merge: true, Labels: clear}), storage.ErrNotFound)
+	require.ErrorIs(t, suite.ModifyUser(ctx, "missing", UserPatch{Labels: clear}, true), storage.ErrNotFound)
+	require.ErrorIs(t, suite.ModifyItem(ctx, "missing", ItemPatch{Labels: clear}, true), storage.ErrNotFound)
 
 	comment := "changed comment"
 	stamp := time.Unix(200, 0).UTC()
-	userPatch := UserPatch{Merge: true, Labels: true, Comment: &comment}
-	itemPatch := ItemPatch{Merge: true, Labels: true, Comment: &comment, Timestamp: &stamp, IsHidden: lo.ToPtr(false), Categories: []string{"new"}}
-	require.ErrorIs(t, suite.ModifyUser(ctx, "id", userPatch), ErrInvalidLabelsPatch)
-	require.ErrorIs(t, suite.ModifyItem(ctx, "id", itemPatch), ErrInvalidLabelsPatch)
+	userPatch := UserPatch{Labels: true, Comment: &comment}
+	itemPatch := ItemPatch{Labels: true, Comment: &comment, Timestamp: &stamp, IsHidden: lo.ToPtr(false), Categories: []string{"new"}}
+	require.Equal(t, codes.InvalidArgument, status.Code(suite.ModifyUser(ctx, "id", userPatch, true)))
+	require.Equal(t, codes.InvalidArgument, status.Code(suite.ModifyItem(ctx, "id", itemPatch, true)))
 	user, err := suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	require.Equal(t, beforeUser, user)
@@ -86,8 +89,8 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	time.Sleep(2 * time.Millisecond)
 	delta := map[string]any{"x": "value"}
 	userPatch.Labels, itemPatch.Labels = delta, delta
-	require.NoError(t, suite.ModifyUser(ctx, "id", userPatch))
-	require.NoError(t, suite.ModifyItem(ctx, "id", itemPatch))
+	require.NoError(t, suite.ModifyUser(ctx, "id", userPatch, true))
+	require.NoError(t, suite.ModifyItem(ctx, "id", itemPatch, true))
 	user, err = suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	item, err = suite.GetItem(ctx, "id")
@@ -104,8 +107,8 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	require.True(t, stamp.Equal(item.Timestamp))
 
 	// Omitted labels preserve the value while another field changes.
-	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &beforeUser.Comment}))
-	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Merge: true, Comment: &beforeItem.Comment}))
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Comment: &beforeUser.Comment}, true))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Comment: &beforeItem.Comment}, true))
 	user, err = suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	require.Equal(t, want, user.Labels)
@@ -115,8 +118,8 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	require.Equal(t, want, item.Labels)
 	require.Equal(t, beforeItem.Comment, item.Comment)
 
-	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: clear}))
-	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Merge: true, Labels: clear}))
+	require.NoError(t, suite.ModifyUser(ctx, "id", UserPatch{Labels: clear}, true))
+	require.NoError(t, suite.ModifyItem(ctx, "id", ItemPatch{Labels: clear}, true))
 	clearedUser, err := suite.GetUser(ctx, "id")
 	require.NoError(t, err)
 	clearedItem, err := suite.GetItem(ctx, "id")
@@ -142,7 +145,7 @@ func (suite *baseTestSuite) TestConcurrentPatchLabels() {
 		key := fmt.Sprintf("field%d", i)
 		go func() {
 			<-start
-			results <- result{key, suite.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: map[string]any{key: "yes"}})}
+			results <- result{key, suite.ModifyUser(ctx, "id", UserPatch{Labels: map[string]any{key: "yes"}}, true)}
 		}()
 	}
 	close(start)
@@ -150,7 +153,7 @@ func (suite *baseTestSuite) TestConcurrentPatchLabels() {
 	for range count {
 		res := <-results
 		if res.err != nil {
-			require.ErrorIs(t, res.err, ErrLabelsConflict)
+			require.Equal(t, codes.Aborted, status.Code(res.err))
 			continue
 		}
 		want[res.key] = "yes"
@@ -346,9 +349,9 @@ func (suite *baseTestSuite) TestUsers() {
 	// test modify
 	previousUpdateAt = user.UpdateAt
 	time.Sleep(time.Millisecond)
-	err = suite.ModifyUser(ctx, "1", UserPatch{Comment: new("modify")})
+	err = suite.ModifyUser(ctx, "1", UserPatch{Comment: new("modify")}, false)
 	suite.NoError(err)
-	err = suite.ModifyUser(ctx, "1", UserPatch{Labels: []string{"a", "b", "c"}})
+	err = suite.ModifyUser(ctx, "1", UserPatch{Labels: []string{"a", "b", "c"}}, false)
 	suite.NoError(err)
 	err = suite.Optimize()
 	suite.NoError(err)
@@ -735,15 +738,15 @@ func (suite *baseTestSuite) TestItems() {
 	previousUpdateAt = item.UpdateAt
 	time.Sleep(time.Millisecond)
 	timestamp := time.Date(2000, 1, 1, 1, 1, 1, 0, time.UTC)
-	err = suite.ModifyItem(ctx, "2", ItemPatch{IsHidden: new(true)})
+	err = suite.ModifyItem(ctx, "2", ItemPatch{IsHidden: new(true)}, false)
 	suite.NoError(err)
-	err = suite.ModifyItem(ctx, "2", ItemPatch{Categories: []string{"a"}})
+	err = suite.ModifyItem(ctx, "2", ItemPatch{Categories: []string{"a"}}, false)
 	suite.NoError(err)
-	err = suite.ModifyItem(ctx, "2", ItemPatch{Comment: new("modify")})
+	err = suite.ModifyItem(ctx, "2", ItemPatch{Comment: new("modify")}, false)
 	suite.NoError(err)
-	err = suite.ModifyItem(ctx, "2", ItemPatch{Labels: []string{"a", "b", "c"}})
+	err = suite.ModifyItem(ctx, "2", ItemPatch{Labels: []string{"a", "b", "c"}}, false)
 	suite.NoError(err)
-	err = suite.ModifyItem(ctx, "2", ItemPatch{Timestamp: &timestamp})
+	err = suite.ModifyItem(ctx, "2", ItemPatch{Timestamp: &timestamp}, false)
 	suite.NoError(err)
 	err = suite.Optimize()
 	suite.NoError(err)
@@ -1055,7 +1058,7 @@ func (suite *baseTestSuite) TestTimezone() {
 	now := time.Now().In(loc)
 	err = suite.BatchInsertItems(ctx, []Item{{ItemId: "100", Timestamp: now}, {ItemId: "200"}})
 	suite.NoError(err)
-	err = suite.ModifyItem(ctx, "200", ItemPatch{Timestamp: &now})
+	err = suite.ModifyItem(ctx, "200", ItemPatch{Timestamp: &now}, false)
 	suite.NoError(err)
 	err = suite.Optimize()
 	suite.NoError(err)
@@ -1267,34 +1270,24 @@ func benchmarkCountItems(b *testing.B, db Database) {
 	}
 }
 
-func TestLabelsPatchMerge(t *testing.T) {
-	current := map[string]any{"nested": map[string]any{"drop": "x", "keep": "y"}, "tags": []string{"old"}}
+func TestMergeLabels(t *testing.T) {
+	// Merge nested fields, delete null-valued keys, and replace arrays while preserving integer precision.
+	const original = `{"nested":{"drop":"x","keep":"y"},"tags":["old"]}`
+	current := []byte(original)
 	doc := `{"nested":{"drop":null,"id":9007199254740993},"tags":["new"]}`
-	got, err := mergeStoredLabels(current, json.RawMessage(doc))
+	got, err := MergeLabels(current, json.RawMessage(doc))
 	require.NoError(t, err)
 	require.Equal(t, map[string]any{"nested": map[string]any{"id": json.Number("9007199254740993"), "keep": "y"}, "tags": []any{"new"}}, got)
-	require.Equal(t, map[string]any{"drop": "x", "keep": "y"}, current["nested"])
-}
+	require.Equal(t, original, string(current))
 
-func TestLabelsPatchChangesRootType(t *testing.T) {
-	for _, current := range []any{nil, "old", []string{"old"}} {
-		got, err := mergeStoredLabels(current, json.RawMessage(`{"new":{"drop":null,"id":9007199254740993}}`))
-		require.NoError(t, err)
-		require.Equal(t, map[string]any{"new": map[string]any{"id": json.Number("9007199254740993")}}, got)
-	}
-}
+	// With empty input bytes, return the patch as supplied.
+	delta := json.RawMessage(`{"drop":null}`)
+	got, err = MergeLabels(nil, delta)
+	require.NoError(t, err)
+	require.Equal(t, delta, got)
 
-func TestLabelsPatchInvalid(t *testing.T) {
-	for _, doc := range []string{`true`, `{} {}`, `{"key":null,"key":1}`, `[1,"two"]`} {
-		t.Run(doc, func(t *testing.T) {
-			_, err := mergeStoredLabels(nil, json.RawMessage(doc))
-			require.ErrorIs(t, err, ErrInvalidLabelsPatch)
-		})
-	}
-}
-
-func TestLabelsPatchClear(t *testing.T) {
-	got, err := mergeStoredLabels("value", json.RawMessage(`null`))
+	// A top-level null patch clears the labels.
+	got, err = MergeLabels([]byte(`"value"`), json.RawMessage(`null`))
 	require.NoError(t, err)
 	require.Nil(t, got)
 }

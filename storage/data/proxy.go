@@ -237,13 +237,12 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 		timestamp = new(in.Patch.Timestamp.AsTime())
 	}
 	err := p.database.ModifyItem(ctx, in.ItemId, ItemPatch{
-		Merge:      in.Patch.Merge,
 		IsHidden:   in.Patch.IsHidden,
 		Categories: in.Patch.Categories,
 		Labels:     labels,
 		Comment:    in.Patch.Comment,
 		Timestamp:  timestamp,
-	})
+	}, in.Patch.Merge)
 	return &protocol.ModifyItemResponse{}, err
 }
 
@@ -345,10 +344,9 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 		}
 	}
 	err := p.database.ModifyUser(ctx, in.UserId, UserPatch{
-		Merge:   in.Patch.Merge,
 		Labels:  labels,
 		Comment: in.Patch.Comment,
-	})
+	}, in.Patch.Merge)
 	return &protocol.ModifyUserResponse{}, err
 }
 
@@ -763,7 +761,7 @@ func (p ProxyClient) GetLatestItems(ctx context.Context, n int, categories []str
 	return items, nil
 }
 
-func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
+func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error {
 	var labels []byte
 	if patch.Labels != nil {
 		var err error
@@ -779,7 +777,7 @@ func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPa
 	_, err := p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
 		ItemId: itemId,
 		Patch: &protocol.ItemPatch{
-			Merge:      patch.Merge,
+			Merge:      merge,
 			IsHidden:   patch.IsHidden,
 			Categories: patch.Categories,
 			Labels:     labels,
@@ -880,7 +878,7 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 	}, nil
 }
 
-func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
+func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error {
 	var labels []byte
 	if patch.Labels != nil {
 		var err error
@@ -892,7 +890,7 @@ func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPa
 	_, err := p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
 		UserId: userId,
 		Patch: &protocol.UserPatch{
-			Merge:   patch.Merge,
+			Merge:   merge,
 			Labels:  labels,
 			Comment: patch.Comment,
 		},
