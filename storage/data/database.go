@@ -278,16 +278,16 @@ type Database interface {
 	DeleteItem(ctx context.Context, itemId string) error
 	GetItem(ctx context.Context, itemId string) (Item, error)
 	SearchItems(ctx context.Context, query string, n int) ([]ScoredItem, error)
-	// ModifyItem applies an RFC 7396 merge patch to Labels when merge is true.
-	ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error
+	// ModifyItem applies an RFC 7396 merge patch to Labels when mergeLabels is true.
+	ModifyItem(ctx context.Context, itemId string, patch ItemPatch, mergeLabels bool) error
 	GetItems(ctx context.Context, cursor string, n int, beginTime *time.Time) (string, []Item, error)
 	GetLatestItems(ctx context.Context, n int, categories []string, after *time.Time) ([]Item, error)
 	GetItemFeedback(ctx context.Context, itemId string, feedbackTypes ...string) ([]Feedback, error)
 	BatchInsertUsers(ctx context.Context, users []User) error
 	DeleteUser(ctx context.Context, userId string) error
 	GetUser(ctx context.Context, userId string) (User, error)
-	// ModifyUser applies an RFC 7396 merge patch to Labels when merge is true.
-	ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error
+	// ModifyUser applies an RFC 7396 merge patch to Labels when mergeLabels is true.
+	ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error
 	GetUsers(ctx context.Context, cursor string, n int) (string, []User, error)
 	GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
 	GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error)

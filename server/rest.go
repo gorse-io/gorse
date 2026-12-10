@@ -258,7 +258,7 @@ func (s *RestServer) CreateWebService() {
 		Metadata(restfulspec.KeyOpenAPITags, []string{UsersAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("user-id", "User ID").DataType("string")).
-		Param(ws.QueryParameter("merge", "Merge the Labels field by key").DataType("boolean").DefaultValue("false")).
+		Param(ws.QueryParameter("mergeLabels", "Merge the Labels field by key").DataType("boolean").DefaultValue("false")).
 		Reads(data.UserPatch{}).
 		Returns(http.StatusOK, "OK", Success{}).
 		Writes(Success{}))
@@ -310,7 +310,7 @@ func (s *RestServer) CreateWebService() {
 		Metadata(restfulspec.KeyOpenAPITags, []string{ItemsAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("item-id", "Item ID").DataType("string")).
-		Param(ws.QueryParameter("merge", "Merge the Labels field by key").DataType("boolean").DefaultValue("false")).
+		Param(ws.QueryParameter("mergeLabels", "Merge the Labels field by key").DataType("boolean").DefaultValue("false")).
 		Reads(data.ItemPatch{}).
 		Returns(http.StatusOK, "OK", Success{}).
 		Writes(Success{}))
@@ -1315,13 +1315,13 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	// get user id
 	userId := request.PathParameter("user-id")
 	// modify user
-	var merge bool
-	if values := request.QueryParameters("merge"); len(values) > 0 {
+	var mergeLabels bool
+	if values := request.QueryParameters("mergeLabels"); len(values) > 0 {
 		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
-			BadRequest(response, errors.New("merge must be true or false"))
+			BadRequest(response, errors.New("mergeLabels must be true or false"))
 			return
 		}
-		merge = values[0] == "true"
+		mergeLabels = values[0] == "true"
 	}
 	var patch data.UserPatch
 	if err := request.ReadEntity(&patch); err != nil {
@@ -1343,7 +1343,7 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 			return
 		}
 	}
-	if err := s.DataClient.ModifyUser(ctx, userId, patch, merge); err != nil {
+	if err := s.DataClient.ModifyUser(ctx, userId, patch, mergeLabels); err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
 			PageNotFound(response, err)
@@ -1652,13 +1652,13 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		ctx = request.Request.Context()
 	}
 	itemId := request.PathParameter("item-id")
-	var merge bool
-	if values := request.QueryParameters("merge"); len(values) > 0 {
+	var mergeLabels bool
+	if values := request.QueryParameters("mergeLabels"); len(values) > 0 {
 		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
-			BadRequest(response, errors.New("merge must be true or false"))
+			BadRequest(response, errors.New("mergeLabels must be true or false"))
 			return
 		}
-		merge = values[0] == "true"
+		mergeLabels = values[0] == "true"
 	}
 	var patch data.ItemPatch
 	if err := request.ReadEntity(&patch); err != nil {
@@ -1701,7 +1701,7 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		}
 	}
 	// modify item
-	if err := s.DataClient.ModifyItem(ctx, itemId, patch, merge); err != nil {
+	if err := s.DataClient.ModifyItem(ctx, itemId, patch, mergeLabels); err != nil {
 		switch {
 		case errors.Is(err, storage.ErrNotFound):
 			PageNotFound(response, err)

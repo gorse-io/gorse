@@ -242,7 +242,7 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 		Labels:     labels,
 		Comment:    in.Patch.Comment,
 		Timestamp:  timestamp,
-	}, in.Patch.Merge)
+	}, in.Patch.MergeLabels)
 	return &protocol.ModifyItemResponse{}, err
 }
 
@@ -346,7 +346,7 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 	err := p.database.ModifyUser(ctx, in.UserId, UserPatch{
 		Labels:  labels,
 		Comment: in.Patch.Comment,
-	}, in.Patch.Merge)
+	}, in.Patch.MergeLabels)
 	return &protocol.ModifyUserResponse{}, err
 }
 
@@ -761,7 +761,7 @@ func (p ProxyClient) GetLatestItems(ctx context.Context, n int, categories []str
 	return items, nil
 }
 
-func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error {
+func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, mergeLabels bool) error {
 	var labels []byte
 	if patch.Labels != nil {
 		var err error
@@ -777,12 +777,12 @@ func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPa
 	_, err := p.DataStoreClient.ModifyItem(ctx, &protocol.ModifyItemRequest{
 		ItemId: itemId,
 		Patch: &protocol.ItemPatch{
-			Merge:      merge,
-			IsHidden:   patch.IsHidden,
-			Categories: patch.Categories,
-			Labels:     labels,
-			Comment:    patch.Comment,
-			Timestamp:  timestamp,
+			MergeLabels: mergeLabels,
+			IsHidden:    patch.IsHidden,
+			Categories:  patch.Categories,
+			Labels:      labels,
+			Comment:     patch.Comment,
+			Timestamp:   timestamp,
 		},
 	})
 	return err
@@ -878,7 +878,7 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 	}, nil
 }
 
-func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error {
+func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error {
 	var labels []byte
 	if patch.Labels != nil {
 		var err error
@@ -890,9 +890,9 @@ func (p ProxyClient) ModifyUser(ctx context.Context, userId string, patch UserPa
 	_, err := p.DataStoreClient.ModifyUser(ctx, &protocol.ModifyUserRequest{
 		UserId: userId,
 		Patch: &protocol.UserPatch{
-			Merge:   merge,
-			Labels:  labels,
-			Comment: patch.Comment,
+			MergeLabels: mergeLabels,
+			Labels:      labels,
+			Comment:     patch.Comment,
 		},
 	})
 	return err

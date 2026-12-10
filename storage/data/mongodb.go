@@ -378,7 +378,7 @@ func (db *MongoDB) BatchGetItems(ctx context.Context, itemIds []string, opts Get
 }
 
 // ModifyItem modify an item in MongoDB.
-func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error {
+func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, mergeLabels bool) error {
 	// create update
 	update := bson.M{}
 	if patch.IsHidden != nil {
@@ -401,7 +401,7 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	}
 	c := db.client.Database(db.dbName).Collection(db.ItemsTable())
 	filter := bson.M{"itemid": itemId}
-	if merge && patch.Labels != nil {
+	if mergeLabels && patch.Labels != nil {
 		var item Item
 		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&item)
 		if errors.Is(err, mongo.ErrNoDocuments) {
@@ -643,7 +643,7 @@ func (db *MongoDB) BatchInsertUsers(ctx context.Context, users []User) error {
 }
 
 // ModifyUser modify a user in MongoDB.
-func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch, merge bool) error {
+func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error {
 	// create patch
 	update := bson.M{}
 	if patch.Labels != nil {
@@ -657,7 +657,7 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 	}
 	c := db.client.Database(db.dbName).Collection(db.UsersTable())
 	filter := bson.M{"userid": userId}
-	if merge && patch.Labels != nil {
+	if mergeLabels && patch.Labels != nil {
 		var user User
 		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&user)
 		if errors.Is(err, mongo.ErrNoDocuments) {

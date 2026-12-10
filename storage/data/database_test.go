@@ -60,7 +60,7 @@ func (suite *baseTestSuite) TestPatchLabels() {
 	beforeItem, err := suite.GetItem(ctx, "id")
 	require.NoError(t, err)
 
-	// Without labels, merge has the ordinary no-op behavior on a missing record.
+	// Without labels, mergeLabels has the ordinary no-op behavior on a missing record.
 	require.NoError(t, suite.ModifyUser(ctx, "missing", UserPatch{Comment: &beforeUser.Comment}, true))
 	require.NoError(t, suite.ModifyItem(ctx, "missing", ItemPatch{Comment: &beforeItem.Comment}, true))
 	// An empty patch must not advance the write time.
