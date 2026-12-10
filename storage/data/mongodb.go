@@ -15,9 +15,6 @@
 package data
 
 import (
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -380,55 +377,6 @@ func (db *MongoDB) BatchGetItems(ctx context.Context, itemIds []string, opts Get
 	return items, nil
 }
 
-func (db *MongoDB) modify(ctx context.Context, table, key, id string, update bson.M, merge bool) error {
-	c := db.client.Database(db.dbName).Collection(table)
-	filter := bson.M{key: id}
-	mergeLabels := merge && update["labels"] != nil
-	if mergeLabels {
-		var row struct {
-			ID     bson.RawValue `bson:"_id"`
-			Labels bson.RawValue `bson:"labels"`
-		}
-		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1})).Decode(&row)
-		if errors.Is(err, mongo.ErrNoDocuments) {
-			return fmt.Errorf("%s %s: %w", key, id, storage.ErrNotFound)
-		}
-		if err != nil {
-			return err
-		}
-		filter["_id"] = row.ID
-		var current any
-		if row.Labels.Type == 0 {
-			filter["labels"] = bson.M{"$exists": false}
-		} else {
-			if err = row.Labels.Unmarshal(&current); err != nil {
-				return err
-			}
-			// Compare the entire original value (not an element of an array).
-			// Raw BSON preserves key order; $literal keeps data out of the expression.
-			filter["$expr"] = bson.M{"$eq": bson.A{"$labels", bson.M{"$literal": row.Labels}}}
-		}
-		raw, err := json.Marshal(unpack(current))
-		if err != nil {
-			return err
-		}
-		labels, err := MergeLabels(raw, update["labels"])
-		if err != nil {
-			return err
-		}
-		update["labels"] = labels
-	}
-	update["updateat"] = time.Now().UTC()
-	result, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	if mergeLabels && result.MatchedCount == 0 {
-		return status.Error(codes.Aborted, "labels changed during merge")
-	}
-	return nil
-}
-
 // ModifyItem modify an item in MongoDB.
 func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, merge bool) error {
 	// create update
@@ -451,7 +399,30 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	if len(update) == 0 {
 		return nil
 	}
-	return db.modify(ctx, db.ItemsTable(), "itemid", itemId, update, merge)
+	c := db.client.Database(db.dbName).Collection(db.ItemsTable())
+	filter := bson.M{"itemid": itemId}
+	if merge && patch.Labels != nil {
+		var item Item
+		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&item)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(unpack(item.Labels))
+		if err != nil {
+			return err
+		}
+		labels, err := MergeLabels(raw, patch.Labels)
+		if err != nil {
+			return err
+		}
+		update["labels"] = labels
+	}
+	update["updateat"] = time.Now().UTC()
+	_, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
+	return errors.WithStack(err)
 }
 
 // DeleteItem deletes a item from MongoDB.
@@ -684,7 +655,30 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 	if len(update) == 0 {
 		return nil
 	}
-	return db.modify(ctx, db.UsersTable(), "userid", userId, update, merge)
+	c := db.client.Database(db.dbName).Collection(db.UsersTable())
+	filter := bson.M{"userid": userId}
+	if merge && patch.Labels != nil {
+		var user User
+		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&user)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(unpack(user.Labels))
+		if err != nil {
+			return err
+		}
+		labels, err := MergeLabels(raw, patch.Labels)
+		if err != nil {
+			return err
+		}
+		update["labels"] = labels
+	}
+	update["updateat"] = time.Now().UTC()
+	_, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
+	return errors.WithStack(err)
 }
 
 // DeleteUser deletes a user from MongoDB.
