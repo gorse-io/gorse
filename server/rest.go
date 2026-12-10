@@ -17,12 +17,8 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
 	"fmt"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"io"
-	"mime"
 	"net/http"
 	"net/http/pprof"
 	"strconv"
@@ -262,6 +258,7 @@ func (s *RestServer) CreateWebService() {
 		Metadata(restfulspec.KeyOpenAPITags, []string{UsersAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("user-id", "User ID").DataType("string")).
+		Param(ws.QueryParameter("merge", "Merge the Labels field by key").DataType("boolean").DefaultValue("false")).
 		Reads(data.UserPatch{}).
 		Returns(http.StatusOK, "OK", Success{}).
 		Writes(Success{}))
@@ -313,6 +310,7 @@ func (s *RestServer) CreateWebService() {
 		Metadata(restfulspec.KeyOpenAPITags, []string{ItemsAPITag}).
 		Param(ws.HeaderParameter("X-API-Key", "API key").DataType("string")).
 		Param(ws.PathParameter("item-id", "Item ID").DataType("string")).
+		Param(ws.QueryParameter("merge", "Merge the Labels field by key").DataType("boolean").DefaultValue("false")).
 		Reads(data.ItemPatch{}).
 		Returns(http.StatusOK, "OK", Success{}).
 		Writes(Success{}))
@@ -1309,89 +1307,6 @@ func (s *RestServer) insertUser(request *restful.Request, response *restful.Resp
 	Ok(response, Success{RowAffected: 1})
 }
 
-// handleLabelsPatch leaves legacy entity patches to the existing handler.
-func (s *RestServer) handleLabelsPatch(req *restful.Request, resp *restful.Response, id, modifyTimeKey string, apply func(context.Context, any) error) bool {
-	var mediaType string
-	header := req.Request.Header
-	if values := header.Values("Content-Type"); len(values) != 0 {
-		var err error
-		mediaType, _, err = mime.ParseMediaType(values[0])
-		if len(values) != 1 || err != nil || !strings.Contains(mediaType, "/") {
-			BadRequest(resp, errors.New("invalid Content-Type"))
-			return true
-		}
-	}
-	if mediaType == "application/json-patch+json" {
-		Error(resp, http.StatusUnsupportedMediaType, errors.New("use application/merge-patch+json to patch Labels"))
-		return true
-	}
-	isLabelsPatch := mediaType == "application/merge-patch+json"
-	if values := header.Values("Content-Encoding"); len(values) != 0 {
-		encoding := strings.ToLower(strings.TrimSpace(values[0]))
-		// ReadEntity can decode gzip and deflate for legacy entity updates.
-		legacyCompressed := !isLabelsPatch && (encoding == "gzip" || encoding == "deflate")
-		if len(values) != 1 || (encoding != "identity" && !legacyCompressed) {
-			Error(resp, http.StatusUnsupportedMediaType, errors.New("unsupported Content-Encoding"))
-			return true
-		}
-		header.Set("Content-Encoding", encoding)
-	}
-	if !isLabelsPatch {
-		return false
-	}
-	// Bound both variable-length fields so every accepted patch fits the proxy's
-	// default 4 MiB gRPC receive limit, including its protobuf envelope.
-	const maxPatchBytes = 3 << 20
-	const maxPatchIDBytes = 4 << 10
-	if len(id) > maxPatchIDBytes {
-		Error(resp, http.StatusRequestEntityTooLarge, errors.New("labels patch resource ID exceeds 4 KiB"))
-		return true
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(resp.ResponseWriter, req.Request.Body, maxPatchBytes))
-	if err != nil {
-		var limitErr *http.MaxBytesError
-		if errors.As(err, &limitErr) {
-			Error(resp, http.StatusRequestEntityTooLarge, err)
-		} else {
-			BadRequest(resp, err)
-		}
-		return true
-	}
-	ctx := req.Request.Context()
-	var fields map[string]json.RawMessage
-	if !jsontext.Value(body).IsValid() || json.Unmarshal(body, &fields) != nil || fields == nil {
-		BadRequest(resp, errors.New("expected a JSON merge patch object"))
-		return true
-	}
-	var delta any
-	if raw, ok := fields["Labels"]; ok {
-		delta = raw // Keep explicit null distinct from an omitted Labels member.
-		delete(fields, "Labels")
-	}
-	if len(fields) != 0 {
-		BadRequest(resp, errors.New("only Labels may be merged"))
-		return true
-	}
-	err = apply(ctx, delta)
-	switch {
-	case err == nil:
-		if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(modifyTimeKey, id), time.Now())); err != nil {
-			// The data update has already committed.
-			log.ResponseLogger(resp).Warn("failed to cache modification time after labels patch", zap.Error(err))
-		}
-		Ok(resp, Success{RowAffected: 1})
-	case status.Code(err) == codes.InvalidArgument:
-		BadRequest(resp, err)
-	case errors.Is(err, storage.ErrNotFound), status.Code(err) == codes.NotFound:
-		PageNotFound(resp, err)
-	case status.Code(err) == codes.Aborted:
-		Error(resp, http.StatusConflict, err)
-	default:
-		InternalServerError(resp, err)
-	}
-	return true
-}
-
 func (s *RestServer) modifyUser(request *restful.Request, response *restful.Response) {
 	ctx := context.Background()
 	if request != nil && request.Request != nil {
@@ -1400,10 +1315,13 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	// get user id
 	userId := request.PathParameter("user-id")
 	// modify user
-	if s.handleLabelsPatch(request, response, userId, cache.LastModifyUserTime, func(ctx context.Context, labels any) error {
-		return s.DataClient.ModifyUser(ctx, userId, data.UserPatch{Labels: labels}, true)
-	}) {
-		return
+	var merge bool
+	if values := request.QueryParameters("merge"); len(values) > 0 {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			BadRequest(response, errors.New("merge must be true or false"))
+			return
+		}
+		merge = values[0] == "true"
 	}
 	var patch data.UserPatch
 	if err := request.ReadEntity(&patch); err != nil {
@@ -1425,13 +1343,20 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 			return
 		}
 	}
-	if err := s.DataClient.ModifyUser(ctx, userId, patch, false); err != nil {
-		InternalServerError(response, err)
+	if err := s.DataClient.ModifyUser(ctx, userId, patch, merge); err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			PageNotFound(response, err)
+		case errors.Is(err, storage.ErrInvalidArgument):
+			BadRequest(response, err)
+		default:
+			InternalServerError(response, err)
+		}
 		return
 	}
 	// insert modify timestamp
 	if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyUserTime, userId), time.Now())); err != nil {
-		return
+		log.ResponseLogger(response).Warn("failed to cache modification time", zap.Error(err))
 	}
 	Ok(response, Success{RowAffected: 1})
 }
@@ -1727,10 +1652,13 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		ctx = request.Request.Context()
 	}
 	itemId := request.PathParameter("item-id")
-	if s.handleLabelsPatch(request, response, itemId, cache.LastModifyItemTime, func(ctx context.Context, labels any) error {
-		return s.DataClient.ModifyItem(ctx, itemId, data.ItemPatch{Labels: labels}, true)
-	}) {
-		return
+	var merge bool
+	if values := request.QueryParameters("merge"); len(values) > 0 {
+		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
+			BadRequest(response, errors.New("merge must be true or false"))
+			return
+		}
+		merge = values[0] == "true"
 	}
 	var patch data.ItemPatch
 	if err := request.ReadEntity(&patch); err != nil {
@@ -1773,13 +1701,20 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 		}
 	}
 	// modify item
-	if err := s.DataClient.ModifyItem(ctx, itemId, patch, false); err != nil {
-		InternalServerError(response, err)
+	if err := s.DataClient.ModifyItem(ctx, itemId, patch, merge); err != nil {
+		switch {
+		case errors.Is(err, storage.ErrNotFound):
+			PageNotFound(response, err)
+		case errors.Is(err, storage.ErrInvalidArgument):
+			BadRequest(response, err)
+		default:
+			InternalServerError(response, err)
+		}
 		return
 	}
 	// insert modify timestamp
 	if err := s.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyItemTime, itemId), time.Now())); err != nil {
-		return
+		log.ResponseLogger(response).Warn("failed to cache modification time", zap.Error(err))
 	}
 	Ok(response, Success{RowAffected: 1})
 }

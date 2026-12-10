@@ -129,15 +129,14 @@ func (suite *ServerTestSuite) TestPatchLabels() {
 			}
 			request(http.MethodPost, path, "application/json", fmt.Sprintf(`{"%s":"%s","Labels":{"keep":"ok","old":"remove"},"Comment":"unchanged"}`, idField, id), http.StatusOK)
 			path += "/" + id
-			merge := "application/merge-patch+json; charset=utf-8"
-			request(http.MethodPatch, path, merge, `{"Labels":{"old":null,"tags":["one"]}}`, http.StatusOK)
-			request(http.MethodPatch, path, "application/json-patch+json", `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusUnsupportedMediaType)
-			request(http.MethodPatch, path, merge, `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
-			for _, invalid := range []string{`null`, `{"labels":1}`, `{"Labels":{},"Comment":null}`, `{"Labels":{}} {}`, `{"Labels":null,"Labels":1}`} {
-				request(http.MethodPatch, path, merge, invalid, http.StatusBadRequest)
-			}
-			request(http.MethodPatch, path, merge, `{}`, http.StatusOK)
-			request(http.MethodPatch, path+"-missing", merge, `{"Labels":{}}`, http.StatusNotFound)
+			mergePath := path + "?merge=true"
+			const jsonType = "application/json; charset=utf-8"
+			request(http.MethodPatch, mergePath, jsonType, `{"Labels":{"old":null,"tags":["one"]},"Comment":"updated"}`, http.StatusOK)
+			request(http.MethodPatch, path, "application/json-patch+json", `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
+			request(http.MethodPatch, mergePath, jsonType, `[{"op":"remove","path":"/Labels/keep"}]`, http.StatusBadRequest)
+			request(http.MethodPatch, mergePath, jsonType, `{"Labels":true}`, http.StatusBadRequest)
+			request(http.MethodPatch, mergePath, jsonType, `{}`, http.StatusOK)
+			request(http.MethodPatch, path+"-missing?merge=true", "application/json", `{"Labels":{}}`, http.StatusNotFound)
 			check := func(labels string) {
 				w := httptest.NewRecorder()
 				req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -147,13 +146,16 @@ func (suite *ServerTestSuite) TestPatchLabels() {
 				var obj map[string]json.RawMessage
 				suite.Require().NoError(json.Unmarshal(w.Body.Bytes(), &obj))
 				suite.JSONEq(labels, string(obj["Labels"]))
-				suite.JSONEq(`"unchanged"`, string(obj["Comment"]))
+				suite.JSONEq(`"updated"`, string(obj["Comment"]))
 			}
 			check(`{"keep":"ok","tags":["one"]}`)
 			request(http.MethodPatch, path, "application/json", `{"Labels":{"replacement":"yes"}}`, http.StatusOK)
 			check(`{"replacement":"yes"}`)
-			request(http.MethodPatch, path, merge, `{"Labels":null}`, http.StatusOK)
-			check(`null`)
+			request(http.MethodPatch, path+"?merge=false", "application/json", `{"Labels":{"second":"yes"}}`, http.StatusOK)
+			for _, query := range []string{"?merge=invalid", "?merge=", "?merge=true&merge=false"} {
+				request(http.MethodPatch, path+query, "application/json", `{"Labels":{"unexpected":"yes"}}`, http.StatusBadRequest)
+			}
+			check(`{"second":"yes"}`)
 		})
 	}
 }
@@ -168,33 +170,6 @@ func (suite *ServerTestSuite) patchRequest(path, body string, headers http.Heade
 	return w
 }
 
-func (suite *ServerTestSuite) TestPatchLabelsHeaders() {
-	const path = "/api/user/header-test"
-	const body = `{"Labels":{"new":"value"}}`
-	ctx := suite.T().Context()
-	suite.Require().NoError(suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: "header-test", Labels: "original"}}))
-	for _, tc := range []struct {
-		name                    string
-		contentTypes, encodings []string
-		want                    int
-	}{
-		{"malformed merge patch", []string{"application/merge-patch+json; bad"}, nil, http.StatusBadRequest},
-		{"malformed legacy", []string{"application/json; bad"}, nil, http.StatusBadRequest},
-		{"ambiguous type", []string{"application/json", "application/merge-patch+json"}, nil, http.StatusBadRequest},
-		{"encoded patch", []string{"application/merge-patch+json"}, []string{"gzip"}, http.StatusUnsupportedMediaType},
-		{"multiple encodings", []string{"application/merge-patch+json"}, []string{"identity", "br"}, http.StatusUnsupportedMediaType},
-		{"unknown legacy encoding", []string{"application/json"}, []string{"br"}, http.StatusUnsupportedMediaType},
-	} {
-		suite.Run(tc.name, func() {
-			w := suite.patchRequest(path, body, http.Header{"Content-Type": tc.contentTypes, "Content-Encoding": tc.encodings})
-			suite.Equal(tc.want, w.Code)
-			user, err := suite.DataClient.GetUser(ctx, "header-test")
-			suite.Require().NoError(err)
-			suite.Equal("original", user.Labels)
-		})
-	}
-}
-
 func (suite *ServerTestSuite) TestPatchLabelsCommittedWhenCacheUnavailable() {
 	ctx := suite.T().Context()
 	const id = "cache-failure"
@@ -202,7 +177,7 @@ func (suite *ServerTestSuite) TestPatchLabelsCommittedWhenCacheUnavailable() {
 	originalCache := suite.CacheClient
 	defer func() { suite.CacheClient = originalCache }()
 	suite.CacheClient = cache.NoDatabase{}
-	w := suite.patchRequest("/api/item/"+id, `{"Labels":["second"]}`, http.Header{"Content-Type": {"application/merge-patch+json"}})
+	w := suite.patchRequest("/api/item/"+id+"?merge=true", `{"Labels":["second"]}`, http.Header{"Content-Type": {"application/json"}})
 	item, err := suite.DataClient.GetItem(ctx, id)
 	suite.Require().NoError(err)
 	suite.JSONEq(`["second"]`, suite.marshal(item.Labels))
@@ -226,7 +201,7 @@ func (suite *ServerTestSuite) TestPatchLabelsLegacyGzip() {
 	suite.JSONEq(`{"new":"value"}`, suite.marshal(user.Labels))
 }
 
-func (suite *ServerTestSuite) TestPatchLabelsRequestLimits() {
+func (suite *ServerTestSuite) TestPatchLabelsQuota() {
 	store := suite.DataClient
 	defer func() { suite.DataClient = store }()
 	lis := bufconn.Listen(1 << 20)
@@ -243,34 +218,21 @@ func (suite *ServerTestSuite) TestPatchLabelsRequestLimits() {
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }))
 	suite.Require().NoError(err)
 	defer conn.Close()
-	const doc = `{"Labels":{"key":"accepted"}}`
-	body := doc + strings.Repeat(" ", (3<<20)-len(doc))
-	id := strings.Repeat("x", 4096)
+	const id = "quota-test"
 	ctx := suite.T().Context()
+	suite.Config.Quota.MaxLabelsSize = len(`{"more":"x"}`)
 	for name, client := range map[string]data.Database{"direct": store, "proxy": data.NewProxyClient(conn)} {
 		suite.Run(name, func() {
 			suite.DataClient = client
-			suite.Require().NoError(store.BatchInsertUsers(ctx, []data.User{{UserId: id}, {UserId: id + "x"}}))
-			patch := func(id, body string) int {
-				return suite.patchRequest("/api/user/"+id, body, http.Header{"Content-Type": {"application/merge-patch+json"}, "Content-Encoding": {"identity"}}).Code
+			suite.Require().NoError(store.BatchInsertUsers(ctx, []data.User{{UserId: id, Labels: map[string]any{"keep": "yes"}}}))
+			patch := func(body string) int {
+				return suite.patchRequest("/api/user/"+id+"?merge=true", body, http.Header{"Content-Type": {"application/json"}}).Code
 			}
-			suite.Equal(http.StatusRequestEntityTooLarge, patch(id, body+" "))
-			suite.Equal(http.StatusRequestEntityTooLarge, patch(id+"x", doc))
-			for _, key := range []string{id, id + "x"} {
-				user, err := store.GetUser(ctx, key)
-				suite.Require().NoError(err)
-				suite.Nil(user.Labels)
-			}
-			suite.Equal(http.StatusOK, patch(id, body))
+			suite.Equal(http.StatusTooManyRequests, patch(`{"Labels":{"more":"too large"}}`))
+			suite.Equal(http.StatusOK, patch(`{"Labels":{"more":"x"}}`))
 			user, err := store.GetUser(ctx, id)
 			suite.Require().NoError(err)
-			suite.JSONEq(`{"key":"accepted"}`, suite.marshal(user.Labels))
-			suite.Config.Quota.MaxLabelsSize = len(`{"key":"accepted"}`)
-			defer func() { suite.Config.Quota.MaxLabelsSize = 0 }()
-			suite.Equal(http.StatusOK, patch(id, `{"Labels":{"more":"x"}}`))
-			user, err = store.GetUser(ctx, id)
-			suite.Require().NoError(err)
-			suite.JSONEq(`{"key":"accepted","more":"x"}`, suite.marshal(user.Labels))
+			suite.JSONEq(`{"keep":"yes","more":"x"}`, suite.marshal(user.Labels))
 		})
 	}
 }
