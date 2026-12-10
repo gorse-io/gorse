@@ -62,18 +62,6 @@ For more information：
 - Explore [live demo](https://gitrec.gorse.io/), a recommender system for GitHub repositories
 - Discuss on [Discord](https://discord.gg/x6gAtNNkAE) or [GitHub Discussion](https://github.com/gorse-io/gorse/discussions)
 
-### Patch labels without replacing them
-
-`PATCH /api/user/{user-id}` and `PATCH /api/item/{item-id}` accept `application/merge-patch+json` to merge nested keys, replace an array, or delete a key with `null`:
-
-```bash
-curl -X PATCH http://127.0.0.1:8088/api/user/bob \
-  -H 'Content-Type: application/merge-patch+json' \
-  -d '{"Labels":{"preferences":{"language":"Go"},"obsolete":null}}'
-```
-
-Existing `application/json` requests still replace the entire `Labels` value when supplied. Merge patches modify only `Labels` and accept uncompressed request bodies up to 3 MiB. The configured label-size quota still applies to the result.
-
 ## Architecture
 
 Gorse is a single-node training and distributed prediction recommender system. Gorse stores data in MySQL (MariaDB), MongoDB, or Postgres, with intermediate results cached in Redis, MySQL (MariaDB), MongoDB and Postgres.
