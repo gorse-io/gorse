@@ -14,15 +14,12 @@
 package data
 
 import (
-	"encoding/json"
-	"math/big"
 	"os"
 	"testing"
 
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 var (
@@ -73,43 +70,6 @@ func TestMongo(t *testing.T) {
 		t.Skip("MONGO_URI is not set, skipping MongoDB test")
 	}
 	suite.Run(t, new(MongoTestSuite))
-}
-
-// Shortest float64 formatting can print the requested JSON integer even
-// though the binary BSON value differs. Inspect the stored number, not JSON.
-func (s *MongoTestSuite) TestPatchStoresExactInteger() {
-	t := s.T()
-	ctx := t.Context()
-	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`1000000000000000100.0`)}))
-	db := s.getMongoDB()
-	raw, err := db.client.Database(db.dbName).Collection(db.UsersTable()).FindOne(ctx, bson.M{"userid": "id"}).Raw()
-	require.NoError(t, err)
-	n := raw.Lookup("labels")
-	if f, ok := n.DoubleOK(); ok {
-		require.Equal(t, int64(1000000000000000100), int64(f))
-	}
-	user, err := s.GetUser(ctx, "id")
-	require.NoError(t, err)
-	encoded, err := json.Marshal(user.Labels)
-	require.NoError(t, err)
-	got, ok := new(big.Rat).SetString(string(encoded))
-	require.True(t, ok)
-	require.Equal(t, new(big.Rat).SetInt64(1000000000000000100), got)
-}
-
-func (s *MongoTestSuite) TestUnrepresentablePatchedNumber() {
-	t := s.T()
-	ctx := t.Context()
-	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id", Labels: "original"}}))
-	before, err := s.GetUser(ctx, "id")
-	require.NoError(t, err)
-	comment := "changed comment"
-	err = s.ModifyUser(ctx, "id", UserPatch{Merge: true, Comment: &comment, Labels: json.RawMessage(`{"nested":[12345678901234567890123456789012345]}`)})
-	require.ErrorIs(t, err, ErrInvalidLabelsPatch)
-	after, err := s.GetUser(ctx, "id")
-	require.NoError(t, err)
-	require.Equal(t, before, after)
 }
 
 func BenchmarkMongo_CountItems(b *testing.B) {

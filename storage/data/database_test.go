@@ -1298,10 +1298,3 @@ func TestLabelsPatchClear(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, got)
 }
-
-func TestStoredLabelNumbers(t *testing.T) {
-	var labels any
-	require.Error(t, decodeStoredLabels([]byte(`1 2`), &labels))
-	require.NoError(t, decodeStoredLabels([]byte(`1000000000000000100.0`), &labels))
-	require.Equal(t, json.Number("1000000000000000100.0"), labels)
-}

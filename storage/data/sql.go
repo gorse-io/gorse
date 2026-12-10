@@ -20,9 +20,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -767,15 +765,8 @@ func (d *SQLDatabase) GetItem(ctx context.Context, itemId string) (Item, error) 
 	defer result.Close()
 	if result.Next() {
 		var item Item
-		var categories, labels []byte
-		if err = result.Scan(&item.ItemId, &item.IsHidden, &categories, &item.Timestamp, &labels, &item.Comment, &item.UpdateAt); err != nil {
+		if err = d.gormDB.ScanRows(result, &item); err != nil {
 			return Item{}, errors.WithStack(err)
-		}
-		if err = jsonutil.Unmarshal(categories, &item.Categories); err != nil {
-			return Item{}, err
-		}
-		if err = decodeStoredLabels(labels, &item.Labels); err != nil {
-			return Item{}, err
 		}
 		return item, nil
 	}
@@ -841,20 +832,6 @@ func (d *SQLDatabase) SearchItems(ctx context.Context, query string, n int) ([]S
 	return items, errors.WithStack(result.Err())
 }
 
-// MySQL parses decimal/exponent tokens as doubles even when they denote an
-// integer. Emit integral tokens as integers where MySQL can store them, and
-// canonicalize other numbers for a comparison with the actual stored JSON.
-func mysqlLabelNumber(n json.Number) (any, error) {
-	digits, exp, ok := numberParts(n.String())
-	if ok && exp >= 0 && int64(len(strings.TrimPrefix(digits, "-")))+exp <= 20 {
-		return json.Number(digits + strings.Repeat("0", int(exp))), nil
-	}
-	if f, err := n.Float64(); !ok || err != nil || (f == 0 && digits != "0") {
-		return nil, fmt.Errorf("%w: number cannot be represented exactly in MySQL JSON", ErrInvalidLabelsPatch)
-	}
-	return json.Number(digits + "e" + strconv.FormatInt(exp, 10)), nil
-}
-
 func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id string, attributes map[string]any, delta any) error {
 	return d.gormDB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		row := tx.Table(table).Where(clause.Eq{Column: key, Value: id})
@@ -879,52 +856,12 @@ func (d *SQLDatabase) modifyWithLabelMerge(ctx context.Context, table, key, id s
 		if err != nil {
 			return err
 		}
-		verifyNumbers := false
-		if d.driver == MySQL {
-			labels, err = mapLabelNumbers(labels, func(n json.Number) (any, error) {
-				verifyNumbers = true
-				return mysqlLabelNumber(n)
-			})
-			if err != nil {
-				return err
-			}
-		}
 		encoded, err := jsonutil.Marshal(labels)
 		if err != nil {
 			return err
 		}
-		var value any = string(encoded)
-		if _, scalarNumber := labels.(json.Number); scalarNumber && d.driver == SQLite {
-			// The SQLite JSON column has NUMERIC affinity; bind scalar numbers
-			// as bytes so SQLite does not round their JSON text to a REAL.
-			// Prefix whitespace so text like "3456" is not mistaken for JSONB
-			// by SQLite's JSON functions when it is stored as a BLOB.
-			value = append([]byte{'\n'}, encoded...)
-		}
-		attributes["labels"] = value
-		attributes["update_at"] = time.Now().UTC()
-		if err = row.Updates(attributes).Error; err != nil || !verifyNumbers {
-			return err
-		}
-		// MySQL's JSON parser and formatter can round differently from Go.
-		// Verify under the existing row lock; returning an error rolls back
-		// the entire modification, including its write timestamp.
-		var raw []byte
-		if err = read.Row().Scan(&raw); err != nil {
-			return err
-		}
-		var stored any
-		if err = decodeLabels(raw, &stored); err != nil {
-			return err
-		}
-		stored, err = mapLabelNumbers(stored, mysqlLabelNumber)
-		if err != nil {
-			return err
-		}
-		if !reflect.DeepEqual(labels, stored) {
-			return fmt.Errorf("%w: MySQL JSON rounded a number", ErrInvalidLabelsPatch)
-		}
-		return nil
+		attributes["labels"] = string(encoded)
+		return row.Updates(attributes).Error
 	})
 }
 
@@ -935,7 +872,7 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 		log.Logger().Debug("empty item patch")
 		return nil
 	}
-	attributes := map[string]any{}
+	attributes := map[string]any{"update_at": time.Now().UTC()}
 	if patch.IsHidden != nil {
 		if *patch.IsHidden {
 			attributes["is_hidden"] = 1
@@ -950,6 +887,7 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 	if patch.Comment != nil {
 		attributes["comment"] = *patch.Comment
 	}
+
 	if patch.Timestamp != nil {
 		attributes["time_stamp"] = d.normalizeTimestampForWrite(*patch.Timestamp)
 	}
@@ -960,7 +898,6 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 		text, _ := jsonutil.Marshal(patch.Labels)
 		attributes["labels"] = string(text)
 	}
-	attributes["update_at"] = time.Now().UTC()
 	err := d.gormDB.WithContext(ctx).Model(&SQLItem{ItemId: itemId}).Updates(attributes).Error
 	return errors.WithStack(err)
 }
@@ -1160,12 +1097,8 @@ func (d *SQLDatabase) GetUser(ctx context.Context, userId string) (User, error) 
 	defer result.Close()
 	if result.Next() {
 		var user User
-		var labels []byte
-		if err = result.Scan(&user.UserId, &labels, &user.Comment, &user.UpdateAt); err != nil {
+		if err = d.gormDB.ScanRows(result, &user); err != nil {
 			return User{}, errors.WithStack(err)
-		}
-		if err = decodeStoredLabels(labels, &user.Labels); err != nil {
-			return User{}, err
 		}
 		return user, nil
 	}
@@ -1179,10 +1112,11 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 		log.Logger().Debug("empty user patch")
 		return nil
 	}
-	attributes := map[string]any{}
+	attributes := map[string]any{"update_at": time.Now().UTC()}
 	if patch.Comment != nil {
 		attributes["comment"] = *patch.Comment
 	}
+
 	if patch.Merge && patch.Labels != nil {
 		return d.modifyWithLabelMerge(ctx, d.UsersTable(), "user_id", userId, attributes, patch.Labels)
 	}
@@ -1190,7 +1124,6 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 		text, _ := jsonutil.Marshal(patch.Labels)
 		attributes["labels"] = string(text)
 	}
-	attributes["update_at"] = time.Now().UTC()
 	err := d.gormDB.WithContext(ctx).Model(&SQLUser{UserId: userId}).Updates(attributes).Error
 	return errors.WithStack(err)
 }

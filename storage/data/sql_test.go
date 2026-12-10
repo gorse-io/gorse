@@ -16,7 +16,6 @@ package data
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -197,16 +196,4 @@ func BenchmarkSQLite_CountItems(b *testing.B) {
 	// close database
 	err = database.Close()
 	require.NoError(b, err)
-}
-
-func (s *SQLiteTestSuite) TestPatchedScalarJSONExtraction() {
-	t := s.T()
-	ctx := t.Context()
-	require.NoError(t, s.BatchInsertUsers(ctx, []User{{UserId: "id"}}))
-	require.NoError(t, s.ModifyUser(ctx, "id", UserPatch{Merge: true, Labels: json.RawMessage(`3456`)}))
-	db := s.Database.(*SQLDatabase)
-	var got int
-	err := db.gormDB.Table(db.UsersTable()).Select("json_extract(labels,'$')").Where("user_id = ?", "id").Row().Scan(&got)
-	require.NoError(t, err)
-	require.Equal(t, 3456, got)
 }

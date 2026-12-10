@@ -20,8 +20,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	mapset "github.com/deckarep/golang-set/v2"
@@ -75,15 +73,7 @@ func unpack(o any) any {
 		return nil
 	}
 	switch p := o.(type) {
-	case primitive.Decimal128:
-		if p.IsNaN() || p.IsInf() != 0 {
-			return p
-		}
-		return storedJSONNumber(json.Number(p.String()))
 	case primitive.A:
-		for i, v := range p {
-			p[i] = unpack(v)
-		}
 		return []any(p)
 	case primitive.D:
 		m := make(map[string]any)
@@ -387,41 +377,23 @@ func (db *MongoDB) BatchGetItems(ctx context.Context, itemIds []string, opts Get
 	return items, nil
 }
 
-// The driver's json.Number encoder falls back to a rounded BSON double for
-// decimal literals. Use doubles for exactly representable small integers
-// and Decimal128 for decimal/exponent input. unpack presents ordinary
-// decimals as float64 to existing embedding and expression consumers.
-func mongoLabelNumber(n json.Number) (any, error) {
-	if i, err := n.Int64(); err == nil {
-		if i >= -(1<<53) && i <= 1<<53 {
-			return float64(i), nil
-		}
-		return i, nil
-	}
-	digits, exp, ok := numberParts(n.String())
-	if ok && len(strings.TrimPrefix(digits, "-")) <= 34 {
-		if v, err := primitive.ParseDecimal128(digits + "E" + strconv.FormatInt(exp, 10)); err == nil {
-			return v, nil
-		}
-	}
-	return nil, fmt.Errorf("%w: number cannot be represented exactly in BSON", ErrInvalidLabelsPatch)
-}
-
-func (db *MongoDB) modifyWithLabelMerge(ctx context.Context, table, key, id string, update bson.M, delta any) error {
+func (db *MongoDB) modify(ctx context.Context, table, key, id string, update bson.M, merge bool) error {
 	c := db.client.Database(db.dbName).Collection(table)
-	for range 3 {
+	filter := bson.M{key: id}
+	mergeLabels := merge && update["labels"] != nil
+	if mergeLabels {
 		var row struct {
 			ID     bson.RawValue `bson:"_id"`
 			Labels bson.RawValue `bson:"labels"`
 		}
-		err := c.FindOne(ctx, bson.M{key: id}, options.FindOne().SetProjection(bson.M{"labels": 1})).Decode(&row)
+		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1})).Decode(&row)
 		if errors.Is(err, mongo.ErrNoDocuments) {
 			return fmt.Errorf("%s %s: %w", key, id, storage.ErrNotFound)
 		}
 		if err != nil {
 			return err
 		}
-		filter := bson.M{"_id": row.ID, key: id}
+		filter["_id"] = row.ID
 		var current any
 		if row.Labels.Type == 0 {
 			filter["labels"] = bson.M{"$exists": false}
@@ -433,25 +405,21 @@ func (db *MongoDB) modifyWithLabelMerge(ctx context.Context, table, key, id stri
 			// Raw BSON preserves key order; $literal keeps data out of the expression.
 			filter["$expr"] = bson.M{"$eq": bson.A{"$labels", bson.M{"$literal": row.Labels}}}
 		}
-		labels, err := mergeStoredLabels(unpack(current), delta)
-		if err != nil {
-			return err
-		}
-		labels, err = mapLabelNumbers(labels, mongoLabelNumber)
+		labels, err := mergeStoredLabels(unpack(current), update["labels"])
 		if err != nil {
 			return err
 		}
 		update["labels"] = labels
-		update["updateat"] = time.Now().UTC()
-		result, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
-		if err != nil {
-			return err
-		}
-		if result.MatchedCount != 0 {
-			return nil
-		}
 	}
-	return ErrLabelsConflict
+	update["updateat"] = time.Now().UTC()
+	result, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	if mergeLabels && result.MatchedCount == 0 {
+		return ErrLabelsConflict
+	}
+	return nil
 }
 
 // ModifyItem modify an item in MongoDB.
@@ -467,23 +435,16 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	if patch.Comment != nil {
 		update["comment"] = patch.Comment
 	}
-	if patch.Timestamp != nil {
-		update["timestamp"] = patch.Timestamp
-	}
-	if patch.Merge && patch.Labels != nil {
-		return db.modifyWithLabelMerge(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Labels)
-	}
 	if patch.Labels != nil {
 		update["labels"] = patch.Labels
+	}
+	if patch.Timestamp != nil {
+		update["timestamp"] = patch.Timestamp
 	}
 	if len(update) == 0 {
 		return nil
 	}
-	update["updateat"] = time.Now().UTC()
-	// execute
-	c := db.client.Database(db.dbName).Collection(db.ItemsTable())
-	_, err := c.UpdateOne(ctx, bson.M{"itemid": bson.M{"$eq": itemId}}, bson.M{"$set": update})
-	return errors.WithStack(err)
+	return db.modify(ctx, db.ItemsTable(), "itemid", itemId, update, patch.Merge)
 }
 
 // DeleteItem deletes a item from MongoDB.
@@ -707,23 +668,16 @@ func (db *MongoDB) BatchInsertUsers(ctx context.Context, users []User) error {
 func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
 	// create patch
 	update := bson.M{}
-	if patch.Comment != nil {
-		update["comment"] = patch.Comment
-	}
-	if patch.Merge && patch.Labels != nil {
-		return db.modifyWithLabelMerge(ctx, db.UsersTable(), "userid", userId, update, patch.Labels)
-	}
 	if patch.Labels != nil {
 		update["labels"] = patch.Labels
+	}
+	if patch.Comment != nil {
+		update["comment"] = patch.Comment
 	}
 	if len(update) == 0 {
 		return nil
 	}
-	update["updateat"] = time.Now().UTC()
-	// execute
-	c := db.client.Database(db.dbName).Collection(db.UsersTable())
-	_, err := c.UpdateOne(ctx, bson.M{"userid": bson.M{"$eq": userId}}, bson.M{"$set": update})
-	return errors.WithStack(err)
+	return db.modify(ctx, db.UsersTable(), "userid", userId, update, patch.Merge)
 }
 
 // DeleteUser deletes a user from MongoDB.
