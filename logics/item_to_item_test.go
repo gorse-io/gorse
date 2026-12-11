@@ -15,7 +15,6 @@
 package logics
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"testing"
@@ -30,27 +29,21 @@ import (
 	"github.com/stretchr/testify/suite"
 )
 
-// embeddingScoreDatabase supplies raw Euclidean distances for item and user score tests.
-type embeddingScoreDatabase struct {
-	vectors.Database
-}
-
-func (embeddingScoreDatabase) QueryVectors(context.Context, string, vectors.Vector, []string, int) ([]vectors.ScoredVector, error) {
-	return []vectors.ScoredVector{
-		{Id: "query", Score: 0},
-		{Id: "identical", Score: 0},
-		{Id: "near", Score: 0.5},
-		{Id: "unit", Score: 1},
-		{Id: "far", Score: 2},
-	}, nil
-}
-
 func (suite *ItemToItemTestSuite) TestQueryItemToItemEmbeddingScores() {
 	t := suite.T()
 	ctx := t.Context()
-	require.NoError(t, suite.dataClient.BatchInsertItems(ctx, []data.Item{{ItemId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
 	cfg := config.ItemToItemConfig{Name: "embedding", Type: "embedding", Column: "item.Labels.embedding"}
-	scores, err := QueryItemToItem(ctx, suite.dataClient, embeddingScoreDatabase{}, cfg, "query", nil, 4)
+	collection := vectors.ItemToItemCollection(cfg.Name)
+	require.NoError(t, suite.vectorClient.AddCollection(ctx, collection, 1, vectors.Euclidean, vectors.VectorConfig{}))
+	require.NoError(t, suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "query", Values: []float32{0}},
+		{Id: "identical", Values: []float32{0}},
+		{Id: "near", Values: []float32{0.5}},
+		{Id: "unit", Values: []float32{1}},
+		{Id: "far", Values: []float32{2}},
+	}))
+	require.NoError(t, suite.dataClient.BatchInsertItems(ctx, []data.Item{{ItemId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
+	scores, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg, "query", nil, 4)
 	require.NoError(t, err)
 	require.Len(t, scores, 4)
 	for i, id := range []string{"identical", "near", "unit", "far"} {

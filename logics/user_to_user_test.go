@@ -32,9 +32,18 @@ import (
 func (suite *UserToUserTestSuite) TestQueryUserToUserEmbeddingScores() {
 	t := suite.T()
 	ctx := t.Context()
-	require.NoError(t, suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
 	cfg := config.UserToUserConfig{Name: "embedding", Type: "embedding", Column: "user.Labels.embedding"}
-	scores, err := QueryUserToUser(ctx, suite.DataClient, embeddingScoreDatabase{}, cfg, "query", 4)
+	collection := vectors.UserToUserCollection(cfg.Name)
+	require.NoError(t, suite.vectorClient.AddCollection(ctx, collection, 1, vectors.Euclidean, vectors.VectorConfig{}))
+	require.NoError(t, suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "query", Values: []float32{0}},
+		{Id: "identical", Values: []float32{0}},
+		{Id: "near", Values: []float32{0.5}},
+		{Id: "unit", Values: []float32{1}},
+		{Id: "far", Values: []float32{2}},
+	}))
+	require.NoError(t, suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
+	scores, err := QueryUserToUser(ctx, suite.DataClient, suite.vectorClient, cfg, "query", 4)
 	require.NoError(t, err)
 	require.Len(t, scores, 4)
 	for i, id := range []string{"identical", "near", "unit", "far"} {
