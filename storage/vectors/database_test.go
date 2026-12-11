@@ -341,14 +341,14 @@ func (suite *vectorsTestSuite) TestDot() {
 
 func (suite *vectorsTestSuite) TestEuclidean() {
 	ctx := suite.T().Context()
-	suite.Require().NoError(suite.Database.AddCollection(ctx, "test_euclidean", defaultVectorSize, Euclidean, VectorConfig{}))
-	suite.Require().NoError(suite.Database.AddVectors(ctx, "test_euclidean", []Vector{
+	suite.Require().NoError(suite.AddCollection(ctx, "test_euclidean", defaultVectorSize, Euclidean, VectorConfig{}))
+	suite.Require().NoError(suite.AddVectors(ctx, "test_euclidean", []Vector{
 		{Id: "same", Values: []float32{0, 0, 0, 0}},
 		{Id: "near", Values: []float32{0.5, 0, 0, 0}},
 		{Id: "unit", Values: []float32{1, 0, 0, 0}},
 		{Id: "far", Values: []float32{2, 0, 0, 0}},
 	}))
-	results, err := suite.Database.QueryVectors(ctx, "test_euclidean", Vector{Values: []float32{0, 0, 0, 0}}, nil, 4)
+	results, err := suite.QueryVectors(ctx, "test_euclidean", Vector{Values: []float32{0, 0, 0, 0}}, nil, 4)
 	suite.Require().NoError(err)
 	suite.Require().Len(results, 4)
 	suite.Equal(float32(0), results[0].Score)
