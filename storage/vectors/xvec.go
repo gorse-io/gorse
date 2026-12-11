@@ -458,7 +458,7 @@ func (db *Xvec) QueryVectors(ctx context.Context, name string, q Vector, categor
 		case Euclidean:
 			result.Score = float32(math.Sqrt(float64(result.Score)))
 		case Cosine:
-			result.Score = -result.Score
+			result.Score = 1 - result.Score
 		}
 		if value, found := document.Field(xvecCategoriesField); found {
 			result.Categories = []string(value.(xvec.StringArray))
