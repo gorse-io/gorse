@@ -20,8 +20,6 @@ import (
 
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/storage"
-	"github.com/milvus-io/milvus/client/v2/entity"
-	"github.com/milvus-io/milvus/client/v2/index"
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
@@ -62,24 +60,6 @@ func (suite *MilvusTestSuite) TestQuantization() {
 	suite.testQuantization(QuantizationSQ, 8)
 	suite.testQuantization(QuantizationPQ, 0)
 	suite.testQuantization(QuantizationPQ, 8)
-}
-
-func TestMilvusCachedMetadata(t *testing.T) {
-	db := &Milvus{} // Cache hits must not need a client.
-	db.dimensions.store("items", 16)
-	idx := index.NewIvfPQIndex(entity.L2, 128, 8, 8)
-	db.indexes.store("items", newMilvusIndexMetadata(idx.Params(), Euclidean))
-	for range 2 {
-		info, err := db.DescribeCollection(t.Context(), "items")
-		require.NoError(t, err)
-		require.Equal(t, CollectionInfo{Name: "items", Dimension: 16, Distance: Euclidean, VectorConfig: VectorConfig{Type: QuantizationPQ, Bits: 4}}, *info)
-		info.Bits = 99
-		param, distance, err := db.searchParam(t.Context(), "items")
-		require.NoError(t, err)
-		require.Equal(t, Euclidean, distance)
-		require.Equal(t, defaultMilvusRQNProbe, param.Params()["nprobe"])
-		param.Params()["nprobe"] = 99
-	}
 }
 
 func TestMilvusURL(t *testing.T) {

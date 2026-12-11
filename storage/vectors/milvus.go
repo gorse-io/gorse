@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/milvus-io/milvus/client/v2/column"
 	"github.com/milvus-io/milvus/client/v2/entity"
@@ -92,8 +93,8 @@ func milvusConfig(path string) (*milvusclient.ClientConfig, error) {
 
 type Milvus struct {
 	client     *milvusclient.Client
-	dimensions metadataCache[int]
-	indexes    metadataCache[milvusIndexMetadata]
+	dimensions parallel.Map[int]
+	indexes    parallel.Map[milvusIndexMetadata]
 }
 
 func (db *Milvus) Init() error {
@@ -117,7 +118,7 @@ func (db *Milvus) ListCollections(ctx context.Context) ([]string, error) {
 }
 
 func (db *Milvus) DescribeCollection(ctx context.Context, name string) (*CollectionInfo, error) {
-	dimension, err := db.dimensions.get(ctx, name, func(ctx context.Context) (int, error) {
+	dimension, err := db.dimensions.LoadOrStore(ctx, name, func(ctx context.Context) (int, error) {
 		collection, err := db.client.DescribeCollection(ctx, milvusclient.NewDescribeCollectionOption(name))
 		if errors.Is(err, merr.ErrCollectionNotFound) {
 			return 0, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
@@ -235,8 +236,9 @@ func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int
 	if err := loadTask.Await(ctx); err != nil {
 		return errors.WithStack(err)
 	}
-	db.indexes.store(name, newMilvusIndexMetadata(idx.Params(), distance))
-	db.dimensions.store(name, dimensions)
+	params := idx.Params()
+	db.indexes.Store(name, milvusIndexMetadata{distance: distance, indexType: index.IndexType(params[index.IndexTypeKey]), m: params["m"], nbits: params["nbits"]})
+	db.dimensions.Store(name, dimensions)
 	return nil
 }
 
@@ -265,19 +267,16 @@ func (db *Milvus) DeleteCollection(ctx context.Context, name string) error {
 		return errors.WithStack(err)
 	}
 	if !exists {
-		db.invalidateMetadata(name)
+		db.dimensions.Delete(name)
+		db.indexes.Delete(name)
 		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
 	}
 	if err := db.client.DropCollection(ctx, milvusclient.NewDropCollectionOption(name)); err != nil {
 		return errors.WithStack(err)
 	}
-	db.invalidateMetadata(name)
+	db.dimensions.Delete(name)
+	db.indexes.Delete(name)
 	return nil
-}
-
-func (db *Milvus) invalidateMetadata(name string) {
-	db.dimensions.delete(name)
-	db.indexes.delete(name)
 }
 
 func (db *Milvus) CountVectors(ctx context.Context, collection string) (int64, error) {
@@ -568,12 +567,8 @@ type milvusIndexMetadata struct {
 	m, nbits  string
 }
 
-func newMilvusIndexMetadata(params map[string]string, distance Distance) milvusIndexMetadata {
-	return milvusIndexMetadata{distance: distance, indexType: index.IndexType(params[index.IndexTypeKey]), m: params["m"], nbits: params["nbits"]}
-}
-
 func (db *Milvus) indexMetadata(ctx context.Context, name string) (milvusIndexMetadata, error) {
-	return db.indexes.get(ctx, name, func(ctx context.Context) (milvusIndexMetadata, error) {
+	return db.indexes.LoadOrStore(ctx, name, func(ctx context.Context) (milvusIndexMetadata, error) {
 		idx, err := db.client.DescribeIndex(ctx, milvusclient.NewDescribeIndexOption(name, milvusVectorField))
 		if err != nil {
 			return milvusIndexMetadata{}, errors.WithStack(err)
@@ -590,7 +585,7 @@ func (db *Milvus) indexMetadata(ctx context.Context, name string) (milvusIndexMe
 		default:
 			return milvusIndexMetadata{}, fmt.Errorf("distance method %s %w", metric, storage.ErrNotSupported)
 		}
-		return newMilvusIndexMetadata(params, distance), nil
+		return milvusIndexMetadata{distance: distance, indexType: index.IndexType(params[index.IndexTypeKey]), m: params["m"], nbits: params["nbits"]}, nil
 	})
 }
 

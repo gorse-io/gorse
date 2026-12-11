@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-package vectors
+package parallel
 
 import (
 	"context"
@@ -22,29 +22,30 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
-// metadataCache coalesces concurrent loads for a key. Its zero value is ready to use.
-type metadataCache[T any] struct {
+// Map coalesces concurrent loads for a key. Its zero value is ready to use.
+type Map[T any] struct {
 	entries sync.Map // string -> *metadataEntry[T]
 }
 
 // Each entry owns its flight. Replacing or deleting the entry detaches any
 // pending load: it can finish for existing callers but cannot republish itself.
-type metadataEntry[T any] struct {
+type mapEntry[T any] struct {
 	value  atomic.Pointer[T]
 	flight singleflight.Group
 }
 
+// LoadOrStore returns the cached value for key or loads it using load.
 // The first caller supplies the load context; each waiter can cancel its own wait.
-func (c *metadataCache[T]) get(ctx context.Context, key string, load func(context.Context) (T, error)) (T, error) {
+func (c *Map[T]) LoadOrStore(ctx context.Context, key string, store func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
 		return zero, err
 	}
 	raw, ok := c.entries.Load(key)
 	if !ok {
-		raw, _ = c.entries.LoadOrStore(key, new(metadataEntry[T]))
+		raw, _ = c.entries.LoadOrStore(key, new(mapEntry[T]))
 	}
-	entry := raw.(*metadataEntry[T])
+	entry := raw.(*mapEntry[T])
 	if v := entry.value.Load(); v != nil {
 		return *v, nil
 	}
@@ -53,7 +54,7 @@ func (c *metadataCache[T]) get(ctx context.Context, key string, load func(contex
 		if v := entry.value.Load(); v != nil {
 			return v, nil
 		}
-		v, err := load(ctx)
+		v, err := store(ctx)
 		if err == nil {
 			err = ctx.Err()
 		}
@@ -78,10 +79,10 @@ func (c *metadataCache[T]) get(ctx context.Context, key string, load func(contex
 	}
 }
 
-func (c *metadataCache[T]) store(key string, value T) {
-	entry := new(metadataEntry[T])
+func (c *Map[T]) Store(key string, value T) {
+	entry := new(mapEntry[T])
 	entry.value.Store(&value)
 	c.entries.Store(key, entry)
 }
 
-func (c *metadataCache[T]) delete(key string) { c.entries.Delete(key) }
+func (c *Map[T]) Delete(key string) { c.entries.Delete(key) }
