@@ -29,14 +29,17 @@ import (
 	"github.com/stretchr/testify/suite"
 )
 
-func TestQueryUserToUserEmbeddingScores(t *testing.T) {
-	cfg := config.UserToUserConfig{Name: "embedding", Type: "embedding"}
-	scores, err := QueryUserToUser(t.Context(), embeddingScoreDatabase{}, cfg, "query", 3)
+func (suite *UserToUserTestSuite) TestQueryUserToUserEmbeddingScores() {
+	t := suite.T()
+	ctx := t.Context()
+	require.NoError(t, suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
+	cfg := config.UserToUserConfig{Name: "embedding", Type: "embedding", Column: "user.Labels.embedding"}
+	scores, err := QueryUserToUser(ctx, suite.DataClient, embeddingScoreDatabase{}, cfg, "query", 4)
 	require.NoError(t, err)
-	require.Len(t, scores, 3)
-	for i, id := range []string{"near", "unit", "far"} {
+	require.Len(t, scores, 4)
+	for i, id := range []string{"identical", "near", "unit", "far"} {
 		require.Equal(t, id, scores[i].Id)
-		require.InDelta(t, []float64{2.0 / 3, 0.5, 1.0 / 3}[i], scores[i].Score, 1e-6)
+		require.InDelta(t, []float64{1, 2.0 / 3, 0.5, 1.0 / 3}[i], scores[i].Score, 1e-6)
 	}
 }
 

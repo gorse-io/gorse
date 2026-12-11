@@ -455,6 +455,13 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 
 	data := result.Data["Get"].(map[string]any)
 	items := data[capitalize(collection)].([]any)
+	if len(items) == 0 {
+		return []ScoredVector{}, nil
+	}
+	info, err := db.DescribeCollection(ctx, collection)
+	if err != nil {
+		return nil, err
+	}
 	results := make([]ScoredVector, 0, len(items))
 	for _, item := range items {
 		m := item.(map[string]any)
@@ -467,11 +474,14 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 		}
 		additional := m["_additional"].(map[string]any)
 		distance := additional["distance"].(float64)
+		if info.Distance != Euclidean {
+			distance = -distance
+		}
 		results = append(results, ScoredVector{
 			Id:         id,
 			IsHidden:   m[weaviatePayloadHiddenKey].(bool),
 			Categories: cats,
-			Score:      -float32(distance),
+			Score:      float32(distance),
 		})
 	}
 	return results, nil

@@ -343,18 +343,20 @@ func (suite *vectorsTestSuite) TestEuclidean() {
 	ctx := suite.T().Context()
 	suite.Require().NoError(suite.Database.AddCollection(ctx, "test_euclidean", defaultVectorSize, Euclidean, VectorConfig{}))
 	suite.Require().NoError(suite.Database.AddVectors(ctx, "test_euclidean", []Vector{
+		{Id: "same", Values: []float32{0, 0, 0, 0}},
 		{Id: "near", Values: []float32{0.5, 0, 0, 0}},
 		{Id: "unit", Values: []float32{1, 0, 0, 0}},
 		{Id: "far", Values: []float32{2, 0, 0, 0}},
 	}))
-	results, err := suite.Database.QueryVectors(ctx, "test_euclidean", Vector{Values: []float32{0, 0, 0, 0}}, nil, 3)
+	results, err := suite.Database.QueryVectors(ctx, "test_euclidean", Vector{Values: []float32{0, 0, 0, 0}}, nil, 4)
 	suite.Require().NoError(err)
-	suite.Require().Len(results, 3)
-	for i, id := range []string{"near", "unit", "far"} {
+	suite.Require().Len(results, 4)
+	suite.Equal(float32(0), results[0].Score)
+	suite.InDelta(1, results[2].Score, 1e-5)
+	for i, id := range []string{"same", "near", "unit", "far"} {
 		suite.Equal(id, results[i].Id)
-		suite.Less(results[i].Score, float32(0))
 		if i > 0 {
-			suite.Greater(results[i-1].Score, results[i].Score)
+			suite.Less(results[i-1].Score, results[i].Score)
 		}
 	}
 }

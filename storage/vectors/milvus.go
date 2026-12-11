@@ -431,7 +431,7 @@ func (db *Milvus) QueryVectors(ctx context.Context, collection string, q Vector,
 		expr += " and (" + strings.Join(conditions, " and ") + ")"
 	}
 
-	searchParam, distance, err := db.searchParam(ctx, collection)
+	searchParam, err := db.searchParam(ctx, collection)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -506,15 +506,11 @@ func (db *Milvus) QueryVectors(ctx context.Context, collection string, q Vector,
 				}
 			}
 
-			score := result.Scores[i]
-			if distance == Euclidean {
-				score = -score
-			}
 			vectors = append(vectors, ScoredVector{
 				Id:         id,
 				IsHidden:   hidden,
 				Categories: cats,
-				Score:      score,
+				Score:      result.Scores[i],
 			})
 		}
 	}
@@ -553,32 +549,21 @@ func milvusIndex(metricType entity.MetricType, dimensions int, config VectorConf
 	}
 }
 
-func (db *Milvus) searchParam(ctx context.Context, collection string) (index.AnnParam, Distance, error) {
+func (db *Milvus) searchParam(ctx context.Context, collection string) (index.AnnParam, error) {
 	idx, err := db.client.DescribeIndex(ctx, milvusclient.NewDescribeIndexOption(collection, milvusVectorField))
 	if err != nil {
-		return nil, Cosine, errors.WithStack(err)
-	}
-	var distance Distance
-	switch metricType := entity.MetricType(idx.Params()[index.MetricTypeKey]); metricType {
-	case "", entity.COSINE:
-		distance = Cosine
-	case entity.L2:
-		distance = Euclidean
-	case entity.IP:
-		distance = Dot
-	default:
-		return nil, Cosine, fmt.Errorf("distance method %s %w", metricType, storage.ErrNotSupported)
+		return nil, errors.WithStack(err)
 	}
 	switch index.IndexType(idx.Params()[index.IndexTypeKey]) {
 	case index.SparseInverted, index.SparseWAND:
-		return index.NewSparseAnnParam(), distance, nil
+		return index.NewSparseAnnParam(), nil
 	case milvusIVFRQIndexType:
-		return index.NewIvfRabitQAnnParam(defaultMilvusRQNProbe).WithRefineK(defaultMilvusRQRefineK), distance, nil
+		return index.NewIvfRabitQAnnParam(defaultMilvusRQNProbe).WithRefineK(defaultMilvusRQRefineK), nil
 	case index.IvfPQ, index.IvfSQ8:
 		searchParam := index.NewCustomAnnParam()
 		searchParam.WithExtraParam("nprobe", defaultMilvusRQNProbe)
-		return searchParam, distance, nil
+		return searchParam, nil
 	default:
-		return index.NewHNSWAnnParam(100), distance, nil
+		return index.NewHNSWAnnParam(100), nil
 	}
 }
