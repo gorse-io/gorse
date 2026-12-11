@@ -142,10 +142,11 @@ jobs:
           fetch-depth: 0
 
       - name: Setup environment variables
+        shell: bash
         run: |
-          "GORSE_VERSION=$(git describe --tags (git rev-parse HEAD))" >> $env:GITHUB_ENV
-          "GORSE_GIT_COMMIT=$(git rev-parse HEAD)" >> $env:GITHUB_ENV
-          "GORSE_BUILD_TIME=$(Get-Date -Format o)" >> $env:GITHUB_ENV
+          echo "GORSE_VERSION=$(git describe --tags "$(git rev-parse HEAD)")" >> "$GITHUB_ENV"
+          echo "GORSE_GIT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "GORSE_BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - id: get_version
         uses: battila7/get-version-action@v2
@@ -158,26 +159,28 @@ jobs:
 
       - name: Build docker image
         if: github.event.release.prerelease == false
+        shell: bash
         run: |
-          foreach ($image in "gorse-master", "gorse-server", "gorse-worker", "gorse-in-one") {
-            docker build -f cmd/${image}/Dockerfile.windows `
-              --build-arg "VERSION=$env:GORSE_VERSION" `
-              --build-arg "GIT_COMMIT=$env:GORSE_GIT_COMMIT" `
-              --build-arg "BUILD_TIME=$env:GORSE_BUILD_TIME" `
-              -t zhenghaoz/${image}:windowsservercore `
-              -t zhenghaoz/${image}:${{ steps.get_version.outputs.major }}.${{ steps.get_version.outputs.minor }}-windowsservercore `
-              -t zhenghaoz/${image}:${{ steps.get_version.outputs.version-without-v }}-windowsservercore .
-            docker image push --all-tags zhenghaoz/$image
-          }
+          for image in gorse-master gorse-server gorse-worker gorse-in-one; do
+            docker build -f "cmd/${image}/Dockerfile.windows" \
+              --build-arg "VERSION=$GORSE_VERSION" \
+              --build-arg "GIT_COMMIT=$GORSE_GIT_COMMIT" \
+              --build-arg "BUILD_TIME=$GORSE_BUILD_TIME" \
+              -t "zhenghaoz/${image}:windowsservercore" \
+              -t "zhenghaoz/${image}:${{ steps.get_version.outputs.major }}.${{ steps.get_version.outputs.minor }}-windowsservercore" \
+              -t "zhenghaoz/${image}:${{ steps.get_version.outputs.version-without-v }}-windowsservercore" .
+            docker image push --all-tags "zhenghaoz/$image"
+          done
 
       - name: Build prerelease docker image
         if: github.event.release.prerelease == true
+        shell: bash
         run: |
-          foreach ($image in "gorse-master", "gorse-server", "gorse-worker", "gorse-in-one") {
-            docker build -f cmd/${image}/Dockerfile.windows `
-              --build-arg "VERSION=$env:GORSE_VERSION" `
-              --build-arg "GIT_COMMIT=$env:GORSE_GIT_COMMIT" `
-              --build-arg "BUILD_TIME=$env:GORSE_BUILD_TIME" `
-              -t zhenghaoz/${image}:${{ steps.get_version.outputs.version-without-v }}-windowsservercore .
-            docker image push --all-tags zhenghaoz/$image
-          }
+          for image in gorse-master gorse-server gorse-worker gorse-in-one; do
+            docker build -f "cmd/${image}/Dockerfile.windows" \
+              --build-arg "VERSION=$GORSE_VERSION" \
+              --build-arg "GIT_COMMIT=$GORSE_GIT_COMMIT" \
+              --build-arg "BUILD_TIME=$GORSE_BUILD_TIME" \
+              -t "zhenghaoz/${image}:${{ steps.get_version.outputs.version-without-v }}-windowsservercore" .
+            docker image push --all-tags "zhenghaoz/$image"
+          done

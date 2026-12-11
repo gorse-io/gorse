@@ -15,6 +15,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"reflect"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/jsonutil"
 	"github.com/gorse-io/gorse/config"
@@ -71,6 +73,32 @@ func ValidateLabels(o any) error {
 	default:
 		return errors.Errorf("unsupported type in labels: %v", reflect.TypeOf(labels))
 	}
+}
+
+func MergeLabels(current []byte, delta any) (any, error) {
+	if len(current) == 0 {
+		return delta, nil
+	}
+	if delta != nil {
+		patch, err := json.Marshal(delta)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		current, err = jsonpatch.MergePatch(current, patch)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+	}
+	var labels any
+	decoder := json.NewDecoder(bytes.NewReader(current))
+	decoder.UseNumber()
+	if err := decoder.Decode(&labels); err != nil {
+		return nil, err
+	}
+	if err := ValidateLabels(labels); err != nil {
+		return nil, errors.WithStack(err)
+	}
+	return labels, nil
 }
 
 // Item stores meta data about item.
@@ -250,14 +278,16 @@ type Database interface {
 	DeleteItem(ctx context.Context, itemId string) error
 	GetItem(ctx context.Context, itemId string) (Item, error)
 	SearchItems(ctx context.Context, query string, n int) ([]ScoredItem, error)
-	ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error
+	// ModifyItem applies an RFC 7396 merge patch to Labels when mergeLabels is true.
+	ModifyItem(ctx context.Context, itemId string, patch ItemPatch, mergeLabels bool) error
 	GetItems(ctx context.Context, cursor string, n int, beginTime *time.Time) (string, []Item, error)
 	GetLatestItems(ctx context.Context, n int, categories []string, after *time.Time) ([]Item, error)
 	GetItemFeedback(ctx context.Context, itemId string, feedbackTypes ...string) ([]Feedback, error)
 	BatchInsertUsers(ctx context.Context, users []User) error
 	DeleteUser(ctx context.Context, userId string) error
 	GetUser(ctx context.Context, userId string) (User, error)
-	ModifyUser(ctx context.Context, userId string, patch UserPatch) error
+	// ModifyUser applies an RFC 7396 merge patch to Labels when mergeLabels is true.
+	ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error
 	GetUsers(ctx context.Context, cursor string, n int) (string, []User, error)
 	GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
 	GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error)

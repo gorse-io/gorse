@@ -19,7 +19,6 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
-	"math/rand"
 	"net"
 	"os"
 	"strconv"
@@ -96,7 +95,6 @@ func NewServer(
 
 // Serve starts a server node.
 func (s *Server) Serve() {
-	rand.Seed(time.Now().UTC().UnixNano())
 	var err error
 	s.serverName, err = s.ServerName()
 	if err != nil {
@@ -121,7 +119,7 @@ func (s *Server) Serve() {
 	} else {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	}
-	s.conn, err = grpc.Dial(net.JoinHostPort(s.masterHost, strconv.Itoa(s.masterPort)), opts...)
+	s.conn, err = grpc.NewClient("passthrough:///"+net.JoinHostPort(s.masterHost, strconv.Itoa(s.masterPort)), opts...)
 	if err != nil {
 		log.Logger().Fatal("failed to connect master", zap.Error(err))
 	}

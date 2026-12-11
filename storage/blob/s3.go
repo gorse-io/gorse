@@ -48,7 +48,7 @@ func NewS3(cfg config.S3Config, bucket string, prefix string) (*S3, error) {
 
 // Open a file in S3 for reading. This function returns an io.Reader that can be used to read the file's content.
 func (s *S3) Open(name string) (io.ReadCloser, error) {
-	object, err := s.Client.GetObject(context.Background(), s.bucket, filepath.Join(s.prefix, name), minio.GetObjectOptions{})
+	object, err := s.GetObject(context.Background(), s.bucket, filepath.Join(s.prefix, name), minio.GetObjectOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *S3) Create(name string) (io.WriteCloser, chan struct{}, error) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, err := s.Client.PutObject(context.Background(), s.bucket, fullPath, pr, -1, minio.PutObjectOptions{})
+		_, err := s.PutObject(context.Background(), s.bucket, fullPath, pr, -1, minio.PutObjectOptions{})
 		if err != nil {
 			log.Logger().Error("failed to upload file to S3", zap.String("file", fullPath), zap.Error(err))
 		}
@@ -74,7 +74,7 @@ func (s *S3) Create(name string) (io.WriteCloser, chan struct{}, error) {
 // List files in the S3 bucket with the specified prefix. This function returns a slice of file names.
 func (s *S3) List() ([]string, error) {
 	var names []string
-	for object := range s.Client.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{
+	for object := range s.ListObjects(context.Background(), s.bucket, minio.ListObjectsOptions{
 		Prefix:    s.prefix,
 		Recursive: true,
 	}) {
@@ -93,7 +93,7 @@ func (s *S3) List() ([]string, error) {
 // Remove a file from the S3 bucket by its name. This function deletes the file from S3.
 func (s *S3) Remove(name string) error {
 	fullPath := filepath.Join(s.prefix, name)
-	err := s.Client.RemoveObject(context.Background(), s.bucket, fullPath, minio.RemoveObjectOptions{})
+	err := s.RemoveObject(context.Background(), s.bucket, fullPath, minio.RemoveObjectOptions{})
 	if err != nil {
 		log.Logger().Error("failed to remove file from S3", zap.String("file", fullPath), zap.Error(err))
 		return err

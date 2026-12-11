@@ -12,7 +12,7 @@ if [ ! -f ./docker-compose.yml ]; then
 version: '3'
 services:
     master:
-        image: zhenghaoz/gorse-in-one:latest
+        image: zhenghaoz/gorse-in-one:${1:-latest}
         ports:
             - 8088:8088
         volumes:

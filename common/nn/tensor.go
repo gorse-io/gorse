@@ -19,8 +19,9 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"math/rand"
+	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,7 +34,6 @@ import (
 	"github.com/gorse-io/gorse/protocol"
 	"github.com/samber/lo"
 	"github.com/x448/float16"
-	"golang.org/x/exp/slices"
 )
 
 // inferenceMode disables gradient computation when enabled, improving performance during model evaluation.

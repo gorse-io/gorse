@@ -800,8 +800,21 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 		Bits: m.Config.Database.Vector.QuantizationBits,
 	}
 	itemToItemRecommenders := make([]logics.ItemToItem, 0, len(m.Config.Recommend.ItemToItem))
+	scanTime := dataset.GetTimestamp()
+	var checkpoints []cache.Value
 	for _, cfg := range m.Config.Recommend.ItemToItem {
+		var lastUpdateAt time.Time
+		if cfg.Type == "embedding" {
+			updateAt := cache.Key(cache.GlobalMeta, cache.ItemToItemUpdateAt, cfg.Hash(&m.Config.Recommend))
+			var err error
+			lastUpdateAt, err = m.CacheClient.Get(ctx, updateAt).Time()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			checkpoints = append(checkpoints, cache.Time(updateAt, scanTime))
+		}
 		recommender, err := logics.NewItemToItem(cfg, dataset.GetTimestamp(), &logics.ItemToItemOptions{
+			LastUpdateAt: lastUpdateAt,
 			Context:      ctx,
 			VectorClient: m.VectorClient,
 			VectorConfig: vectorConfig,
@@ -833,7 +846,7 @@ func (m *Master) updateItemToItem(parent context.Context, dataset *dataset.Datas
 			return errors.WithStack(err)
 		}
 	}
-	return nil
+	return errors.WithStack(m.CacheClient.Set(ctx, checkpoints...))
 }
 
 func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Dataset) error {
@@ -844,13 +857,26 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 		len(dataset.GetUsers())*len(m.Config.Recommend.UserToUser))
 	defer span.End()
 
-	userToUserRecommenders := make([]logics.UserToUser, 0, len(m.Config.Recommend.UserToUser))
 	vectorConfig := vectors.VectorConfig{
 		Type: vectors.QuantizationType(m.Config.Database.Vector.QuantizationType),
 		Bits: m.Config.Database.Vector.QuantizationBits,
 	}
+	userToUserRecommenders := make([]logics.UserToUser, 0, len(m.Config.Recommend.UserToUser))
+	scanTime := dataset.GetTimestamp()
+	var checkpoints []cache.Value
 	for _, cfg := range m.Config.Recommend.UserToUser {
+		var lastUpdateAt time.Time
+		if cfg.Type == "embedding" {
+			updateAt := cache.Key(cache.GlobalMeta, cache.UserToUserUpdateAt, cfg.Hash(&m.Config.Recommend))
+			var err error
+			lastUpdateAt, err = m.CacheClient.Get(ctx, updateAt).Time()
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			checkpoints = append(checkpoints, cache.Time(updateAt, scanTime))
+		}
 		recommender, err := logics.NewUserToUser(cfg, dataset.GetTimestamp(), &logics.UserToUserOptions{
+			LastUpdateAt: lastUpdateAt,
 			Context:      ctx,
 			VectorClient: m.VectorClient,
 			VectorConfig: vectorConfig,
@@ -864,7 +890,7 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 		userToUserRecommenders = append(userToUserRecommenders, recommender)
 	}
 
-	// Add users to user-to-user recommender
+	// Add users to user-to-user recommenders
 	if err := parallel.ForEach(ctx, dataset.GetUsers(), m.Config.Master.NumJobs, func(i int, user data.User) {
 		for _, recommender := range userToUserRecommenders {
 			if err := recommender.Add(&user, dataset.GetUserFeedback()[i]); err != nil {
@@ -882,7 +908,7 @@ func (m *Master) updateUserToUser(parent context.Context, dataset *dataset.Datas
 			return errors.WithStack(err)
 		}
 	}
-	return nil
+	return errors.WithStack(m.CacheClient.Set(ctx, checkpoints...))
 }
 
 func (m *Master) trainCollaborativeFiltering(parent context.Context, trainSet, testSet dataset.CFSplit) error {

@@ -61,18 +61,23 @@ func TestQueryItemToItemEmbeddingScores(t *testing.T) {
 
 type ItemToItemTestSuite struct {
 	suite.Suite
+	dataClient   data.Database
 	vectorClient vectors.Database
 }
 
 func (suite *ItemToItemTestSuite) SetupTest() {
 	log.SetTestLogger(suite.T())
 	var err error
+	suite.dataClient, err = data.Open(fmt.Sprintf("sqlite://%s/data.db", suite.T().TempDir()), "")
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.dataClient.Init())
 	suite.vectorClient, err = vectors.Open(fmt.Sprintf("xvec://%s/vectors", suite.T().TempDir()), "")
 	suite.NoError(err)
 	suite.NoError(suite.vectorClient.Init())
 }
 
 func (suite *ItemToItemTestSuite) TearDownTest() {
+	suite.NoError(suite.dataClient.Close())
 	suite.NoError(suite.vectorClient.Close())
 }
 
@@ -163,7 +168,8 @@ func (suite *ItemToItemTestSuite) TestEmbedding() {
 	}
 	suite.NoError(item2item.Clean())
 
-	scores, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "0", nil, 10)
+	suite.Require().NoError(suite.dataClient.BatchInsertItems(suite.T().Context(), []data.Item{{ItemId: "0", Labels: map[string]any{"description": []float32{0, 0, 0}}}}))
+	scores, err := QueryItemToItem(suite.T().Context(), suite.dataClient, suite.vectorClient, cfg, "0", nil, 10)
 	suite.NoError(err)
 	suite.Len(scores, 10)
 	for i := 1; i <= 10; i++ {
@@ -174,21 +180,23 @@ func (suite *ItemToItemTestSuite) TestEmbedding() {
 func (suite *ItemToItemTestSuite) TestClean() {
 	ctx := suite.T().Context()
 	timestamp := time.Now().UTC().Truncate(time.Millisecond)
-	cfg := config.ItemToItemConfig{Name: "cleanup", Type: "embedding", Column: "item.Labels.embedding"}
+	cfg := config.ItemToItemConfig{Name: "cleanup", Type: "tags", Column: "item.Labels"}
 	collection := vectors.ItemToItemCollection(cfg.Name)
-	suite.NoError(suite.vectorClient.AddCollection(ctx, collection, 2, vectors.Euclidean, vectors.VectorConfig{}))
-	suite.NoError(suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
-		{Id: "stale", Values: []float32{0, 0}, Timestamp: timestamp.Add(-time.Hour)},
-		{Id: "current", Values: []float32{1, 0}, Timestamp: timestamp},
+	suite.Require().NoError(suite.vectorClient.AddCollection(ctx, collection, 0, vectors.Dot, vectors.VectorConfig{}))
+	suite.Require().NoError(suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "stale", Indices: []uint32{0}, Values: []float32{1}, Timestamp: timestamp.Add(-time.Hour)},
+		{Id: "current", Indices: []uint32{0}, Values: []float32{1}, Timestamp: timestamp},
 	}))
 
-	item2item, err := NewItemToItem(cfg, timestamp, &ItemToItemOptions{Context: ctx, VectorClient: suite.vectorClient})
-	suite.NoError(err)
-	suite.NoError(item2item.Add(&data.Item{ItemId: "new", Labels: map[string]any{"embedding": []float32{2, 0}}}, nil))
-	suite.NoError(item2item.Clean())
+	item2item, err := NewItemToItem(cfg, timestamp, &ItemToItemOptions{
+		Context: ctx, VectorClient: suite.vectorClient, TagsIDF: []float32{1},
+	})
+	suite.Require().NoError(err)
+	suite.Require().NoError(item2item.Add(&data.Item{ItemId: "new", Labels: []dataset.ID{0}}, nil))
+	suite.Require().NoError(item2item.Clean())
 
 	stored, err := suite.vectorClient.GetVectors(ctx, collection, []string{"stale", "current", "new"})
-	suite.NoError(err)
+	suite.Require().NoError(err)
 	suite.Require().Len(stored, 2)
 	suite.Equal("current", stored[0].Id)
 	suite.Equal("new", stored[1].Id)
@@ -202,29 +210,35 @@ func (suite *ItemToItemTestSuite) TestHidden() {
 	})
 	suite.NoError(err)
 
-	suite.NoError(item2item.Add(&data.Item{
-		ItemId: "visible_1",
-		Labels: map[string]any{
-			"description": []float32{0.0, 0.0, 0.0},
+	items := []data.Item{
+		{
+			ItemId: "visible_1",
+			Labels: map[string]any{
+				"description": []float32{0.0, 0.0, 0.0},
+			},
 		},
-	}, nil))
-	suite.NoError(item2item.Add(&data.Item{
-		ItemId: "visible_2",
-		Labels: map[string]any{
-			"description": []float32{0.1, 0.0, 0.0},
+		{
+			ItemId: "visible_2",
+			Labels: map[string]any{
+				"description": []float32{0.1, 0.0, 0.0},
+			},
 		},
-	}, nil))
-	suite.NoError(item2item.Add(&data.Item{
-		ItemId:   "hidden_1",
-		IsHidden: true,
-		Labels: map[string]any{
-			"description": []float32{0.05, 0.0, 0.0},
+		{
+			ItemId:   "hidden_1",
+			IsHidden: true,
+			Labels: map[string]any{
+				"description": []float32{0.05, 0.0, 0.0},
+			},
 		},
-	}, nil))
+	}
+	suite.Require().NoError(suite.dataClient.BatchInsertItems(suite.T().Context(), items))
+	for i := range items {
+		suite.NoError(item2item.Add(&items[i], nil))
+	}
 	suite.NoError(item2item.Clean())
 
 	// hidden item should have similar items generated from non-hidden index
-	hiddenScores, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "hidden_1", nil, 2)
+	hiddenScores, err := QueryItemToItem(suite.T().Context(), suite.dataClient, suite.vectorClient, cfg, "hidden_1", nil, 2)
 	suite.NoError(err)
 	suite.Len(hiddenScores, 2)
 	for _, score := range hiddenScores {
@@ -232,7 +246,7 @@ func (suite *ItemToItemTestSuite) TestHidden() {
 	}
 
 	// non-hidden item should never get hidden item in similarity results
-	visibleScores, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "visible_1", nil, 2)
+	visibleScores, err := QueryItemToItem(suite.T().Context(), suite.dataClient, suite.vectorClient, cfg, "visible_1", nil, 2)
 	suite.NoError(err)
 	suite.Len(visibleScores, 1)
 	for _, score := range visibleScores {
@@ -264,7 +278,7 @@ func (suite *ItemToItemTestSuite) TestTags() {
 	}
 	suite.NoError(item2item.Clean())
 
-	scores, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "0", nil, 10)
+	scores, err := QueryItemToItem(suite.T().Context(), nil, suite.vectorClient, cfg, "0", nil, 10)
 	suite.NoError(err)
 	suite.Len(scores, 10)
 	for i := 1; i <= 10; i++ {
@@ -293,7 +307,7 @@ func (suite *ItemToItemTestSuite) TestUsers() {
 	}
 	suite.NoError(item2item.Clean())
 
-	scores, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "0", nil, 10)
+	scores, err := QueryItemToItem(suite.T().Context(), nil, suite.vectorClient, cfg, "0", nil, 10)
 	suite.NoError(err)
 	suite.Len(scores, 10)
 	for i := 1; i <= 10; i++ {
@@ -331,14 +345,14 @@ func (suite *ItemToItemTestSuite) TestAuto() {
 	}
 	suite.NoError(item2item.Clean())
 
-	scores0, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "0", nil, 10)
+	scores0, err := QueryItemToItem(suite.T().Context(), nil, suite.vectorClient, cfg, "0", nil, 10)
 	suite.NoError(err)
 	suite.Len(scores0, 10)
 	for i := 1; i <= 10; i++ {
 		suite.Equal(strconv.Itoa(i*2), scores0[i-1].Id)
 	}
 
-	scores1, err := QueryItemToItem(suite.T().Context(), suite.vectorClient, cfg, "1", nil, 10)
+	scores1, err := QueryItemToItem(suite.T().Context(), nil, suite.vectorClient, cfg, "1", nil, 10)
 	suite.NoError(err)
 	suite.Len(scores1, 10)
 	for i := 1; i <= 10; i++ {

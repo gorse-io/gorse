@@ -188,6 +188,7 @@ func (suite *GorseClientTestSuite) TestFeedback() {
 			UserId:       "2000",
 			ItemId:       "1060",
 			Value:        2.0,
+			Labels:       map[string]any{"device": "smartphone"},
 			Timestamp:    time.Now().UTC().Truncate(time.Second),
 		},
 		{
@@ -242,7 +243,7 @@ func (suite *GorseClientTestSuite) TestRecommend() {
 	ctx := suite.T().Context()
 	_, err := suite.client.InsertUser(ctx, client.User{UserId: "3000"})
 	suite.NoError(err)
-	recommendations, err := suite.client.GetRecommend(ctx, "3000", "", 3, 0)
+	recommendations, err := suite.client.GetRecommend(ctx, "3000", client.RecommendOptions{N: 3})
 	suite.NoError(err)
 	suite.Len(recommendations, 3)
 	if suite.Len(recommendations, 3) {

@@ -4,17 +4,6 @@ linters:
     govet:
       disable:
         - composites
-        - inline
-    staticcheck:
-      checks:
-        - all
-        - -QF1004
-        - -QF1008
-        - -SA1019
-        - -ST1003
   exclusions:
     presets:
-      - comments
-      - common-false-positives
-      - legacy
       - std-error-handling

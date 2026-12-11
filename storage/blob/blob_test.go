@@ -23,6 +23,7 @@ import (
 	"github.com/gorse-io/gorse/protocol"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func TestBlob(t *testing.T) {
@@ -38,7 +39,7 @@ func TestBlob(t *testing.T) {
 	defer grpcServer.Stop()
 
 	// create client
-	clientConn, err := grpc.Dial(lis.Addr().String(), grpc.WithInsecure())
+	clientConn, err := grpc.NewClient("passthrough:///"+lis.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
 	assert.NoError(t, err)
 	client := NewMasterStoreClient(clientConn)
 

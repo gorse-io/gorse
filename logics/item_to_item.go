@@ -26,6 +26,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
+	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -38,6 +39,7 @@ type ItemToItemOptions struct {
 	VectorClient vectors.Database
 	VectorConfig vectors.VectorConfig
 	BatchSize    int
+	LastUpdateAt time.Time
 	TagsIDF      []float32
 	UsersIDF     []float32
 }
@@ -47,16 +49,37 @@ type ItemToItem interface {
 	Clean() error
 }
 
-func QueryItemToItem(ctx context.Context, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int) ([]cache.Score, error) {
+func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int) ([]cache.Score, error) {
 	collection := vectors.ItemToItemCollection(itemToItemConfig.Name)
-	queries, err := vectorClient.GetVectors(ctx, collection, []string{itemId})
-	if err != nil {
-		return nil, errors.WithStack(err)
+	var query vectors.Vector
+	if itemToItemConfig.Type == "embedding" {
+		item, err := dataClient.GetItem(ctx, itemId)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		columnFunc, err := expr.Compile(itemToItemConfig.Column, expr.Env(map[string]any{"item": data.Item{}}))
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		embedding, ok := ExtractItemEmbedding(&item, columnFunc)
+		if !ok || len(embedding) == 0 {
+			return nil, nil
+		}
+		query.HValues = embedding
+	} else {
+		queries, err := vectorClient.GetVectors(ctx, collection, []string{itemId})
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if len(queries) == 0 {
+			return nil, nil
+		}
+		query = queries[0]
 	}
-	if len(queries) == 0 {
-		return nil, nil
-	}
-	neighbors, err := vectorClient.QueryVectors(ctx, collection, queries[0], categories, n+1)
+	neighbors, err := vectorClient.QueryVectors(ctx, collection, query, categories, n+1)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -85,40 +108,42 @@ func QueryItemToItem(ctx context.Context, vectorClient vectors.Database, itemToI
 	return scores, nil
 }
 
-func NewItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions) (ItemToItem, error) {
+func NewItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (ItemToItem, error) {
 	if opts == nil || opts.VectorClient == nil {
 		return nil, errors.New("vector database is required for item-to-item")
 	}
 	switch cfg.Type {
 	case "embedding":
-		return newEmbeddingItemToItem(cfg, timestamp, opts)
+		return newEmbeddingItemToItem(cfg, scanTime, opts)
 	case "tags":
 		if opts.TagsIDF == nil {
 			return nil, errors.New("tags IDF is required for tags item-to-item")
 		}
-		return newTagsItemToItem(cfg, timestamp, opts, opts.TagsIDF)
+		return newTagsItemToItem(cfg, scanTime, opts, opts.TagsIDF)
 	case "users":
 		if opts.UsersIDF == nil {
 			return nil, errors.New("users IDF is required for users item-to-item")
 		}
-		return newUsersItemToItem(cfg, timestamp, opts, opts.UsersIDF)
+		return newUsersItemToItem(cfg, scanTime, opts, opts.UsersIDF)
 	case "auto":
 		if opts.TagsIDF == nil || opts.UsersIDF == nil {
 			return nil, errors.New("tags and users IDF are required for auto item-to-item")
 		}
-		return newAutoItemToItem(cfg, timestamp, opts, opts.TagsIDF, opts.UsersIDF)
+		return newAutoItemToItem(cfg, scanTime, opts, opts.TagsIDF, opts.UsersIDF)
 	default:
 		return nil, errors.New("invalid item-to-item type")
 	}
 }
 
-func newItemToItemVectorWriter(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions, sparse bool) *VectorWriter {
+func newItemToItemVectorWriter(cfg config.ItemToItemConfig, scanTime, lastUpdateAt time.Time, opts *ItemToItemOptions, sparse bool) *VectorWriter {
 	distance := vectors.Euclidean
 	if sparse {
 		distance = vectors.Dot
 	}
-	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.ItemToItemCollection(cfg.Name), distance,
-		opts.VectorConfig, timestamp, opts.BatchSize, sparse)
+	writer := newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.ItemToItemCollection(cfg.Name), distance,
+		opts.VectorConfig, scanTime, lastUpdateAt, opts.BatchSize, sparse)
+	writer.increment = cfg.Type == "embedding"
+	return writer
 }
 
 type embeddingItemToItem struct {
@@ -126,13 +151,13 @@ type embeddingItemToItem struct {
 	columnFunc *vm.Program
 }
 
-func newEmbeddingItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions) (*embeddingItemToItem, error) {
+func newEmbeddingItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (*embeddingItemToItem, error) {
 	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"item": data.Item{}}))
 	if err != nil {
 		return nil, err
 	}
 	return &embeddingItemToItem{
-		VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, false),
+		VectorWriter: newItemToItemVectorWriter(cfg, scanTime, opts.LastUpdateAt, opts, false),
 		columnFunc:   columnFunc,
 	}, nil
 }
@@ -147,7 +172,7 @@ func (e *embeddingItemToItem) Add(item *data.Item, _ []int32) error {
 		HValues:    embedding,
 		IsHidden:   item.IsHidden,
 		Categories: item.Categories,
-		Timestamp:  e.timestamp,
+		Timestamp:  item.UpdateAt,
 	})
 }
 
@@ -176,7 +201,7 @@ func newTagsItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *I
 	if err != nil {
 		return nil, err
 	}
-	return &tagsItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, true), columnFunc: columnFunc, idf: idf}, nil
+	return &tagsItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), columnFunc: columnFunc, idf: idf}, nil
 }
 
 func (t *tagsItemToItem) Add(item *data.Item, _ []int32) error {
@@ -193,7 +218,7 @@ func (t *tagsItemToItem) Add(item *data.Item, _ []int32) error {
 	vector.Id = item.ItemId
 	vector.IsHidden = item.IsHidden
 	vector.Categories = item.Categories
-	vector.Timestamp = t.timestamp
+	vector.Timestamp = t.scanTime
 	return t.VectorWriter.Add(vector)
 }
 
@@ -206,7 +231,7 @@ func newUsersItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *
 	if cfg.Column != "" {
 		return nil, errors.New("column is not supported in users item-to-item")
 	}
-	return &usersItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, true), idf: idf}, nil
+	return &usersItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), idf: idf}, nil
 }
 
 func (u *usersItemToItem) Add(item *data.Item, feedback []int32) error {
@@ -215,7 +240,7 @@ func (u *usersItemToItem) Add(item *data.Item, feedback []int32) error {
 	vector.Id = item.ItemId
 	vector.IsHidden = item.IsHidden
 	vector.Categories = item.Categories
-	vector.Timestamp = u.timestamp
+	vector.Timestamp = u.scanTime
 	return u.VectorWriter.Add(vector)
 }
 
@@ -226,7 +251,7 @@ type autoItemToItem struct {
 }
 
 func newAutoItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions, tagsIDF, usersIDF []float32) (ItemToItem, error) {
-	return &autoItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, opts, true), tagsIDF: tagsIDF, usersIDF: usersIDF}, nil
+	return &autoItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), tagsIDF: tagsIDF, usersIDF: usersIDF}, nil
 }
 
 func (a *autoItemToItem) Add(item *data.Item, feedback []int32) error {
@@ -240,7 +265,7 @@ func (a *autoItemToItem) Add(item *data.Item, feedback []int32) error {
 	vector.Id = item.ItemId
 	vector.IsHidden = item.IsHidden
 	vector.Categories = item.Categories
-	vector.Timestamp = a.timestamp
+	vector.Timestamp = a.scanTime
 	return a.VectorWriter.Add(vector)
 }
 

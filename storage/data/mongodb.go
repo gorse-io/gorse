@@ -378,7 +378,7 @@ func (db *MongoDB) BatchGetItems(ctx context.Context, itemIds []string, opts Get
 }
 
 // ModifyItem modify an item in MongoDB.
-func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch) error {
+func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, mergeLabels bool) error {
 	// create update
 	update := bson.M{}
 	if patch.IsHidden != nil {
@@ -399,10 +399,29 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 	if len(update) == 0 {
 		return nil
 	}
-	update["updateat"] = time.Now().UTC()
-	// execute
 	c := db.client.Database(db.dbName).Collection(db.ItemsTable())
-	_, err := c.UpdateOne(ctx, bson.M{"itemid": bson.M{"$eq": itemId}}, bson.M{"$set": update})
+	filter := bson.M{"itemid": itemId}
+	if mergeLabels && patch.Labels != nil {
+		var item Item
+		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&item)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(unpack(item.Labels))
+		if err != nil {
+			return err
+		}
+		labels, err := MergeLabels(raw, patch.Labels)
+		if err != nil {
+			return err
+		}
+		update["labels"] = labels
+	}
+	update["updateat"] = time.Now().UTC()
+	_, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
 	return errors.WithStack(err)
 }
 
@@ -624,7 +643,7 @@ func (db *MongoDB) BatchInsertUsers(ctx context.Context, users []User) error {
 }
 
 // ModifyUser modify a user in MongoDB.
-func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch) error {
+func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error {
 	// create patch
 	update := bson.M{}
 	if patch.Labels != nil {
@@ -636,10 +655,29 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 	if len(update) == 0 {
 		return nil
 	}
-	update["updateat"] = time.Now().UTC()
-	// execute
 	c := db.client.Database(db.dbName).Collection(db.UsersTable())
-	_, err := c.UpdateOne(ctx, bson.M{"userid": bson.M{"$eq": userId}}, bson.M{"$set": update})
+	filter := bson.M{"userid": userId}
+	if mergeLabels && patch.Labels != nil {
+		var user User
+		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&user)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return storage.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(unpack(user.Labels))
+		if err != nil {
+			return err
+		}
+		labels, err := MergeLabels(raw, patch.Labels)
+		if err != nil {
+			return err
+		}
+		update["labels"] = labels
+	}
+	update["updateat"] = time.Now().UTC()
+	_, err := c.UpdateOne(ctx, filter, bson.M{"$set": update})
 	return errors.WithStack(err)
 }
 

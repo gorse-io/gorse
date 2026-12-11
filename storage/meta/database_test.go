@@ -30,7 +30,7 @@ type baseTestSuite struct {
 
 func (suite *baseTestSuite) TestNodes() {
 	// Add node
-	err := suite.Database.UpdateNode(&Node{
+	err := suite.UpdateNode(&Node{
 		UUID:       "node-1",
 		Hostname:   "localhost",
 		Type:       "master",
@@ -39,7 +39,7 @@ func (suite *baseTestSuite) TestNodes() {
 	})
 	suite.NoError(err)
 	// Add duplicate node
-	err = suite.Database.UpdateNode(&Node{
+	err = suite.UpdateNode(&Node{
 		UUID:       "node-1",
 		Hostname:   "localhost",
 		Type:       "master",
@@ -48,7 +48,7 @@ func (suite *baseTestSuite) TestNodes() {
 	})
 	suite.NoError(err)
 	// Add outdated node
-	err = suite.Database.UpdateNode(&Node{
+	err = suite.UpdateNode(&Node{
 		UUID:       "node-2",
 		Hostname:   "localhost",
 		Type:       "master",
@@ -57,7 +57,7 @@ func (suite *baseTestSuite) TestNodes() {
 	})
 	suite.NoError(err)
 	// List nodes
-	nodes, err := suite.Database.ListNodes()
+	nodes, err := suite.ListNodes()
 	suite.NoError(err)
 	if suite.Equal(1, len(nodes)) {
 		suite.Equal("node-1", nodes[0].UUID)
@@ -68,46 +68,46 @@ func (suite *baseTestSuite) TestNodes() {
 }
 
 func (suite *baseTestSuite) TestKeyValues() {
-	err := suite.Database.Put("key1", "value1")
+	err := suite.Put("key1", "value1")
 	suite.NoError(err)
-	err = suite.Database.Put("key2", "value2")
+	err = suite.Put("key2", "value2")
 	suite.NoError(err)
-	err = suite.Database.Put("key3", "value3")
+	err = suite.Put("key3", "value3")
 	suite.NoError(err)
 
-	value, err := suite.Database.Get("key1")
+	value, err := suite.Get("key1")
 	suite.NoError(err)
 	suite.Equal("value1", *value)
 
-	value, err = suite.Database.Get("key2")
+	value, err = suite.Get("key2")
 	suite.NoError(err)
 	suite.Equal("value2", *value)
 
-	value, err = suite.Database.Get("key3")
+	value, err = suite.Get("key3")
 	suite.NoError(err)
 	suite.Equal("value3", *value)
 
 	// Test overwrite
-	err = suite.Database.Put("key1", "new_value1")
+	err = suite.Put("key1", "new_value1")
 	suite.NoError(err)
-	value, err = suite.Database.Get("key1")
+	value, err = suite.Get("key1")
 	suite.NoError(err)
 	suite.Equal("new_value1", *value)
 
 	// Test non-existing key
-	value, err = suite.Database.Get("non-existing-key")
+	value, err = suite.Get("non-existing-key")
 	suite.NoError(err)
 	suite.Nil(value)
 
 	// Test delete existing key
-	err = suite.Database.Delete("key2")
+	err = suite.Delete("key2")
 	suite.NoError(err)
-	value, err = suite.Database.Get("key2")
+	value, err = suite.Get("key2")
 	suite.NoError(err)
 	suite.Nil(value)
 
 	// Test delete non-existing key
-	err = suite.Database.Delete("non-existing-key")
+	err = suite.Delete("non-existing-key")
 	suite.NoError(err)
 }
 

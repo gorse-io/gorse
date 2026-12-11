@@ -180,9 +180,9 @@ func (p *ProxyServer) QueryVectors(ctx context.Context, request *protocol.QueryV
 		pbVectors[i] = &protocol.ScoredVector{
 			Vector: &protocol.Vector{
 				Id:         result.Id,
-				Values:     result.Vector.Values,
-				HValues:    Float16Bytes(result.Vector.HValues),
-				Indices:    result.Vector.Indices,
+				Values:     result.Values,
+				HValues:    Float16Bytes(result.HValues),
+				Indices:    result.Indices,
 				IsHidden:   result.IsHidden,
 				Categories: result.Categories,
 			},

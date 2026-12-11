@@ -26,6 +26,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
+	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -38,6 +39,7 @@ type UserToUserOptions struct {
 	VectorClient vectors.Database
 	VectorConfig vectors.VectorConfig
 	BatchSize    int
+	LastUpdateAt time.Time
 	TagsIDF      []float32
 	ItemsIDF     []float32
 }
@@ -47,16 +49,36 @@ type UserToUser interface {
 	Clean() error
 }
 
-func QueryUserToUser(ctx context.Context, vectorClient vectors.Database, userToUserConfig config.UserToUserConfig, userId string, n int) ([]cache.Score, error) {
+func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, userToUserConfig config.UserToUserConfig, userId string, n int) ([]cache.Score, error) {
 	collection := vectors.UserToUserCollection(userToUserConfig.Name)
-	queries, err := vectorClient.GetVectors(ctx, collection, []string{userId})
-	if err != nil {
-		return nil, errors.WithStack(err)
+	var query vectors.Vector
+	if userToUserConfig.Type == "embedding" {
+		user, err := dataClient.GetUser(ctx, userId)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		columnFunc, err := expr.Compile(userToUserConfig.Column, expr.Env(map[string]any{"user": data.User{}}))
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		query.HValues = extractUserEmbedding(&user, columnFunc)
+		if len(query.HValues) == 0 {
+			return nil, nil
+		}
+	} else {
+		queries, err := vectorClient.GetVectors(ctx, collection, []string{userId})
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if len(queries) == 0 {
+			return nil, nil
+		}
+		query = queries[0]
 	}
-	if len(queries) == 0 {
-		return nil, nil
-	}
-	neighbors, err := vectorClient.QueryVectors(ctx, collection, queries[0], nil, n+1)
+	neighbors, err := vectorClient.QueryVectors(ctx, collection, query, nil, n+1)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -85,41 +107,42 @@ func QueryUserToUser(ctx context.Context, vectorClient vectors.Database, userToU
 	return scores, nil
 }
 
-func NewUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *UserToUserOptions) (UserToUser, error) {
+func NewUserToUser(cfg config.UserToUserConfig, scanTime time.Time, opts *UserToUserOptions) (UserToUser, error) {
 	if opts == nil || opts.VectorClient == nil {
 		return nil, errors.New("vector database is required for user-to-user")
 	}
 	switch cfg.Type {
 	case "embedding":
-		return newEmbeddingUserToUser(cfg, timestamp, opts)
+		return newEmbeddingUserToUser(cfg, scanTime, opts)
 	case "tags":
 		if opts.TagsIDF == nil {
 			return nil, errors.New("tags IDF is required for tags user-to-user")
 		}
-		return newTagsUserToUser(cfg, timestamp, opts, opts.TagsIDF)
+		return newTagsUserToUser(cfg, scanTime, opts, opts.TagsIDF)
 	case "items":
 		if opts.ItemsIDF == nil {
 			return nil, errors.New("items IDF is required for items user-to-user")
 		}
-		return newItemsUserToUser(cfg, timestamp, opts, opts.ItemsIDF)
+		return newItemsUserToUser(cfg, scanTime, opts, opts.ItemsIDF)
 	case "auto":
 		if opts.TagsIDF == nil || opts.ItemsIDF == nil {
 			return nil, errors.New("tags IDF and items IDF are required for auto user-to-user")
 		}
-		return newAutoUserToUser(cfg, timestamp, opts, opts.TagsIDF, opts.ItemsIDF)
+		return newAutoUserToUser(cfg, scanTime, opts, opts.TagsIDF, opts.ItemsIDF)
 	default:
 		return nil, errors.New("unknown user-to-user method")
 	}
 }
 
-func newUserToUserVectorWriter(cfg config.UserToUserConfig, timestamp time.Time, opts *UserToUserOptions, sparse bool) *VectorWriter {
+func newUserToUserVectorWriter(cfg config.UserToUserConfig, scanTime, lastUpdateAt time.Time, opts *UserToUserOptions, sparse bool) *VectorWriter {
 	distance := vectors.Euclidean
 	if sparse {
 		distance = vectors.Dot
 	}
-	collection := vectors.UserToUserCollection(cfg.Name)
-	return newSimilarityVectorWriter(opts.Context, opts.VectorClient, collection, distance,
-		opts.VectorConfig, timestamp, opts.BatchSize, sparse)
+	writer := newSimilarityVectorWriter(opts.Context, opts.VectorClient, vectors.UserToUserCollection(cfg.Name), distance,
+		opts.VectorConfig, scanTime, lastUpdateAt, opts.BatchSize, sparse)
+	writer.increment = cfg.Type == "embedding"
+	return writer
 }
 
 type embeddingUserToUser struct {
@@ -127,19 +150,27 @@ type embeddingUserToUser struct {
 	columnFunc *vm.Program
 }
 
-func newEmbeddingUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *UserToUserOptions) (UserToUser, error) {
+func newEmbeddingUserToUser(cfg config.UserToUserConfig, scanTime time.Time, opts *UserToUserOptions) (UserToUser, error) {
 	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"user": data.User{}}))
 	if err != nil {
 		return nil, err
 	}
 	return &embeddingUserToUser{
-		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, opts, false),
+		VectorWriter: newUserToUserVectorWriter(cfg, scanTime, opts.LastUpdateAt, opts, false),
 		columnFunc:   columnFunc,
 	}, nil
 }
 
 func (e *embeddingUserToUser) Add(user *data.User, _ []int32) error {
-	result, err := expr.Run(e.columnFunc, map[string]any{"user": user})
+	embedding := extractUserEmbedding(user, e.columnFunc)
+	if len(embedding) == 0 {
+		return nil
+	}
+	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: embedding, Timestamp: user.UpdateAt})
+}
+
+func extractUserEmbedding(user *data.User, columnFunc *vm.Program) []uint16 {
+	result, err := expr.Run(columnFunc, map[string]any{"user": user})
 	if err != nil {
 		log.Logger().Error("failed to evaluate column expression", zap.Error(err))
 		return nil
@@ -149,7 +180,7 @@ func (e *embeddingUserToUser) Add(user *data.User, _ []int32) error {
 		log.Logger().Error("invalid embedding column type", zap.Any("column", result))
 		return nil
 	}
-	return e.VectorWriter.Add(vectors.Vector{Id: user.UserId, HValues: value, Timestamp: e.timestamp})
+	return value
 }
 
 type tagsUserToUser struct {
@@ -164,7 +195,7 @@ func newTagsUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *U
 		return nil, err
 	}
 	return &tagsUserToUser{
-		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, opts, true),
+		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, time.Time{}, opts, true),
 		columnFunc:   columnFunc,
 		idf:          idf,
 	}, nil
@@ -182,7 +213,7 @@ func (t *tagsUserToUser) Add(user *data.User, _ []int32) error {
 	slices.Sort(ids)
 	vector := newSparseVector(ids, t.idf, 0)
 	vector.Id = user.UserId
-	vector.Timestamp = t.timestamp
+	vector.Timestamp = t.scanTime
 	return t.VectorWriter.Add(vector)
 }
 
@@ -196,7 +227,7 @@ func newItemsUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *
 		return nil, errors.New("column is not supported in items user-to-user")
 	}
 	return &itemsUserToUser{
-		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, opts, true),
+		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, time.Time{}, opts, true),
 		idf:          idf,
 	}, nil
 }
@@ -205,7 +236,7 @@ func (i *itemsUserToUser) Add(user *data.User, feedback []int32) error {
 	slices.Sort(feedback)
 	vector := newSparseVector(feedback, i.idf, 0)
 	vector.Id = user.UserId
-	vector.Timestamp = i.timestamp
+	vector.Timestamp = i.scanTime
 	return i.VectorWriter.Add(vector)
 }
 
@@ -217,7 +248,7 @@ type autoUserToUser struct {
 
 func newAutoUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *UserToUserOptions, tagsIDF, itemsIDF []float32) (UserToUser, error) {
 	return &autoUserToUser{
-		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, opts, true),
+		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, time.Time{}, opts, true),
 		tagsIDF:      tagsIDF,
 		itemsIDF:     itemsIDF,
 	}, nil
@@ -232,6 +263,6 @@ func (a *autoUserToUser) Add(user *data.User, feedback []int32) error {
 	vector := newSparseVector(tagIDs, a.tagsIDF, 0)
 	vector = appendSparseVector(vector, feedback, a.itemsIDF, uint32(len(a.tagsIDF)))
 	vector.Id = user.UserId
-	vector.Timestamp = a.timestamp
+	vector.Timestamp = a.scanTime
 	return a.VectorWriter.Add(vector)
 }

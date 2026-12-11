@@ -60,7 +60,7 @@ func (suite *PostgresTestSuite) SetupSuite() {
 	suite.Database, err = Open(postgresDSN+strings.ToLower(dbName)+"?sslmode=disable", "gorse_")
 	suite.NoError(err)
 	// create schema
-	err = suite.Database.Init()
+	err = suite.Init()
 	suite.NoError(err)
 }
 
@@ -91,12 +91,12 @@ func (suite *MySQLTestSuite) SetupSuite() {
 	suite.Database, err = Open(mySqlDSN+dbName, "gorse_")
 	suite.NoError(err)
 	// create schema
-	err = suite.Database.Init()
+	err = suite.Init()
 	suite.NoError(err)
 }
 
 func (suite *MySQLTestSuite) TestInit() {
-	err := suite.Database.Init()
+	err := suite.Init()
 	suite.NoError(err)
 
 	name, err := storage.ProbeMySQLIsolationVariableName(mySqlDSN[len(storage.MySQLPrefix):])
@@ -124,12 +124,12 @@ func (suite *SQLiteTestSuite) SetupSuite() {
 	suite.Database, err = Open(path, "gorse_")
 	suite.NoError(err)
 	// create schema
-	err = suite.Database.Init()
+	err = suite.Init()
 	suite.NoError(err)
 }
 
 func (suite *SQLiteTestSuite) TearDownSuite() {
-	suite.NoError(suite.Database.Close())
+	suite.NoError(suite.Close())
 }
 
 func TestSQLite(t *testing.T) {
