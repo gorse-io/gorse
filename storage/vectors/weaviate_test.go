@@ -15,7 +15,12 @@
 package vectors
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +62,44 @@ func (suite *WeaviateTestSuite) TestQuantization() {
 	suite.testQuantization(QuantizationRQ, 1)
 	suite.testQuantization(QuantizationRQ, 8)
 	suite.testQuantization(QuantizationPQ, 0)
+}
+
+func TestWeaviateDescribeCache(t *testing.T) {
+	var gets atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/schema", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /v1/schema/Items", func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodHead {
+			return
+		}
+		gets.Add(1)
+		_, _ = io.WriteString(w, `{"class":"Items","vectorIndexConfig":{"distance":"cosine"}}`)
+	})
+	mux.HandleFunc("DELETE /v1/schema/Items", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	client, err := weaviate.NewClient(weaviate.Config{Host: strings.TrimPrefix(server.URL, "http://"), Scheme: "http"})
+	require.NoError(t, err)
+	db := &Weaviate{client: client}
+	ctx := t.Context()
+	require.NoError(t, db.AddCollection(ctx, "items", 3, Dot, VectorConfig{}))
+	for _, name := range []string{"Items", "items"} {
+		info, err := db.DescribeCollection(ctx, name)
+		require.NoError(t, err)
+		require.Equal(t, name, info.Name)
+		require.Equal(t, Dot, info.Distance)
+		info.Distance = Euclidean
+	}
+	require.Zero(t, gets.Load())
+	require.NoError(t, db.DeleteCollection(ctx, "Items"))
+	gets.Store(0) // The existence check during deletion can also fetch the class.
+	for _, name := range []string{"items", "Items"} {
+		info, err := db.DescribeCollection(ctx, name)
+		require.NoError(t, err)
+		require.Equal(t, name, info.Name)
+		require.Equal(t, Cosine, info.Distance)
+	}
+	require.EqualValues(t, 1, gets.Load())
 }
 
 func TestWeaviateURL(t *testing.T) {

@@ -89,7 +89,8 @@ func weaviateConfig(path string) (*weaviate.Config, error) {
 }
 
 type Weaviate struct {
-	client *weaviate.Client
+	client   *weaviate.Client
+	metadata metadataCache[CollectionInfo]
 }
 
 func (db *Weaviate) Init() error {
@@ -117,17 +118,27 @@ func (db *Weaviate) ListCollections(ctx context.Context) ([]string, error) {
 }
 
 func (db *Weaviate) DescribeCollection(ctx context.Context, name string) (*CollectionInfo, error) {
-	class, err := db.client.Schema().ClassGetter().WithClassName(capitalize(name)).Do(ctx)
+	className := capitalize(name)
+	info, err := db.metadata.get(ctx, className, func(ctx context.Context) (CollectionInfo, error) { return db.loadCollection(ctx, className) })
+	if err != nil {
+		return nil, err
+	}
+	info.Name = name
+	return &info, nil
+}
+
+func (db *Weaviate) loadCollection(ctx context.Context, name string) (CollectionInfo, error) {
+	class, err := db.client.Schema().ClassGetter().WithClassName(name).Do(ctx)
 	if err != nil {
 		var clientErr *fault.WeaviateClientError
 		if errors.As(err, &clientErr) && clientErr.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+			return CollectionInfo{}, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
 		}
-		return nil, errors.WithStack(err)
+		return CollectionInfo{}, errors.WithStack(err)
 	}
 	vectorIndexConfig, ok := class.VectorIndexConfig.(map[string]any)
 	if !ok {
-		return nil, errors.Errorf("failed to parse vector index config for collection %s", name)
+		return CollectionInfo{}, errors.Errorf("failed to parse vector index config for collection %s", name)
 	}
 	var distance Distance
 	switch distanceValue := vectorIndexConfig["distance"].(string); distanceValue {
@@ -138,13 +149,13 @@ func (db *Weaviate) DescribeCollection(ctx context.Context, name string) (*Colle
 	case "dot":
 		distance = Dot
 	default:
-		return nil, fmt.Errorf("distance method %s %w", distanceValue, storage.ErrNotSupported)
+		return CollectionInfo{}, fmt.Errorf("distance method %s %w", distanceValue, storage.ErrNotSupported)
 	}
 	config, err := weaviateVectorConfig(vectorIndexConfig)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return CollectionInfo{}, errors.WithStack(err)
 	}
-	return &CollectionInfo{
+	return CollectionInfo{
 		Name:         name,
 		Distance:     distance,
 		VectorConfig: config,
@@ -198,8 +209,11 @@ func (db *Weaviate) AddCollection(ctx context.Context, name string, dimensions i
 		},
 		VectorIndexConfig: vectorIndexConfig,
 	}
-	err := db.client.Schema().ClassCreator().WithClass(class).Do(ctx)
-	return errors.WithStack(err)
+	if err := db.client.Schema().ClassCreator().WithClass(class).Do(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	db.metadata.store(class.Class, CollectionInfo{Name: class.Class, Distance: distance, VectorConfig: config})
+	return nil
 }
 
 func weaviateApplyQuantization(vectorIndexConfig map[string]any, config VectorConfig) error {
@@ -253,15 +267,19 @@ func weaviateVectorConfig(vectorIndexConfig map[string]any) (VectorConfig, error
 }
 
 func (db *Weaviate) DeleteCollection(ctx context.Context, name string) error {
-	exists, err := db.client.Schema().ClassExistenceChecker().WithClassName(capitalize(name)).Do(ctx)
+	className := capitalize(name)
+	exists, err := db.client.Schema().ClassExistenceChecker().WithClassName(className).Do(ctx)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	if !exists {
 		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
 	}
-	err = db.client.Schema().ClassDeleter().WithClassName(capitalize(name)).Do(ctx)
-	return errors.WithStack(err)
+	if err = db.client.Schema().ClassDeleter().WithClassName(className).Do(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	db.metadata.delete(className)
+	return nil
 }
 
 func (db *Weaviate) CountVectors(ctx context.Context, collection string) (int64, error) {

@@ -19,6 +19,7 @@ import (
 
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/storage"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -38,6 +39,41 @@ func (suite *XvecTestSuite) SetupSuite() {
 
 func (suite *XvecTestSuite) TearDownSuite() {
 	suite.NoError(suite.Close())
+}
+
+func TestXvecMetadataLifecycle(t *testing.T) {
+	ctx := t.Context()
+	path := storage.XvecPrefix + t.TempDir()
+	open := func() Database {
+		db, err := Open(path, "gorse_")
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, db.Close()) })
+		require.NoError(t, db.Init())
+		return db
+	}
+	db := open()
+	require.NoError(t, db.AddCollection(ctx, "items", 3, Cosine, VectorConfig{}))
+	info, err := db.DescribeCollection(ctx, "items")
+	require.NoError(t, err)
+	info.Dimension = 99
+	info, err = db.DescribeCollection(ctx, "items")
+	require.NoError(t, err)
+	require.Equal(t, 3, info.Dimension)
+	require.NoError(t, db.Close())
+	_, err = db.DescribeCollection(ctx, "items")
+	require.EqualError(t, err, "xvec database is closed")
+	db = open()
+	info, err = db.DescribeCollection(ctx, "items")
+	require.NoError(t, err)
+	require.Equal(t, 3, info.Dimension)
+	require.NoError(t, db.DeleteCollection(ctx, "items"))
+	_, err = db.DescribeCollection(ctx, "items")
+	require.ErrorIs(t, err, storage.ErrNotFound)
+	require.NoError(t, db.AddCollection(ctx, "items", 5, Dot, VectorConfig{}))
+	info, err = db.DescribeCollection(ctx, "items")
+	require.NoError(t, err)
+	require.Equal(t, 5, info.Dimension)
+	require.Equal(t, Dot, info.Distance)
 }
 
 func TestXvec(t *testing.T) {

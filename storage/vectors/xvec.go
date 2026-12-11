@@ -64,6 +64,8 @@ func init() {
 type Xvec struct {
 	root              string
 	tablePrefix       string
+	mutationMu        sync.Mutex // orders collection mutations and their cache updates
+	metadata          metadataCache[CollectionInfo]
 	collections       sync.Map // map[string]*xvec.Collection
 	closed            atomic.Bool
 	numJobs           int
@@ -106,6 +108,7 @@ func (db *Xvec) Init() error {
 	cleanup := func() {
 		for _, item := range opened {
 			if db.collections.CompareAndDelete(item.name, item.collection) {
+				db.metadata.delete(item.name)
 				_ = item.collection.Close()
 			}
 		}
@@ -188,13 +191,26 @@ func (db *Xvec) DescribeCollection(ctx context.Context, name string) (*Collectio
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WithStack(err)
 	}
-	collection, err := db.collection(name)
+	if db.closed.Load() {
+		return nil, errors.New("xvec database is closed")
+	}
+	info, err := db.metadata.get(ctx, name, func(context.Context) (CollectionInfo, error) {
+		collection, err := db.collection(name)
+		if err != nil {
+			return CollectionInfo{}, err
+		}
+		return xvecCollectionInfo(collection, name)
+	})
 	if err != nil {
 		return nil, err
 	}
+	return &info, nil
+}
+
+func xvecCollectionInfo(collection *xvec.Collection, name string) (CollectionInfo, error) {
 	field, found := collection.Schema().Field(xvecVectorField)
 	if !found {
-		return nil, errors.Errorf("xvec collection %s has no vector field", name)
+		return CollectionInfo{}, errors.Errorf("xvec collection %s has no vector field", name)
 	}
 	var metric xvec.MetricType
 	switch params := field.EffectiveIndex().(type) {
@@ -203,13 +219,13 @@ func (db *Xvec) DescribeCollection(ctx context.Context, name string) (*Collectio
 	case xvec.FlatIndexParams:
 		metric = params.Metric
 	default:
-		return nil, errors.Errorf("xvec collection %s uses an unsupported vector index", name)
+		return CollectionInfo{}, errors.Errorf("xvec collection %s uses an unsupported vector index", name)
 	}
 	distance, err := xvecDistance(metric)
 	if err != nil {
-		return nil, err
+		return CollectionInfo{}, err
 	}
-	return &CollectionInfo{
+	return CollectionInfo{
 		Name: name, Dimension: int(field.Dimension), Distance: distance,
 		Type: QuantizationNone,
 	}, nil
@@ -221,6 +237,8 @@ func (db *Xvec) AddCollection(ctx context.Context, name string, dimensions int, 
 		return err
 	}
 	physicalName := db.tablePrefix + name
+	db.mutationMu.Lock()
+	defer db.mutationMu.Unlock()
 
 	if db.closed.Load() {
 		return errors.New("xvec database is closed")
@@ -242,6 +260,7 @@ func (db *Xvec) AddCollection(ctx context.Context, name string, dimensions int, 
 		}
 		return errors.New("xvec database is closed")
 	}
+	db.metadata.store(name, CollectionInfo{Name: name, Dimension: dimensions, Distance: distance, Type: QuantizationNone})
 	return nil
 }
 
@@ -283,6 +302,8 @@ func (db *Xvec) collectionSchema(ctx context.Context, name string, dimensions in
 }
 
 func (db *Xvec) DeleteCollection(ctx context.Context, name string) error {
+	db.mutationMu.Lock()
+	defer db.mutationMu.Unlock()
 	if db.closed.Load() {
 		return errors.New("xvec database is closed")
 	}
@@ -297,6 +318,7 @@ func (db *Xvec) DeleteCollection(ctx context.Context, name string) error {
 		}
 		return errors.WithStack(err)
 	}
+	db.metadata.delete(name)
 	return nil
 }
 
