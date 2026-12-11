@@ -17,6 +17,7 @@ package vectors
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -474,7 +475,9 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 		}
 		additional := m["_additional"].(map[string]any)
 		distance := additional["distance"].(float64)
-		if info.Distance != Euclidean {
+		if info.Distance == Euclidean {
+			distance = math.Sqrt(distance)
+		} else {
 			distance = -distance
 		}
 		results = append(results, ScoredVector{

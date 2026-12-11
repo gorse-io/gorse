@@ -352,7 +352,9 @@ func (suite *vectorsTestSuite) TestEuclidean() {
 	suite.Require().NoError(err)
 	suite.Require().Len(results, 4)
 	suite.Equal(float32(0), results[0].Score)
+	suite.InDelta(0.5, results[1].Score, 1e-5)
 	suite.InDelta(1, results[2].Score, 1e-5)
+	suite.InDelta(2, results[3].Score, 1e-5)
 	for i, id := range []string{"same", "near", "unit", "far"} {
 		suite.Equal(id, results[i].Id)
 		if i > 0 {

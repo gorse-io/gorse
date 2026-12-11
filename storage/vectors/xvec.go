@@ -444,7 +444,10 @@ func (db *Xvec) QueryVectors(ctx context.Context, name string, q Vector, categor
 			continue
 		}
 		result := ScoredVector{Id: document.PrimaryKey, Score: document.Score}
-		if info.Distance == Cosine {
+		switch info.Distance {
+		case Euclidean:
+			result.Score = float32(math.Sqrt(float64(result.Score)))
+		case Cosine:
 			result.Score = -result.Score
 		}
 		if value, found := document.Field(xvecCategoriesField); found {
