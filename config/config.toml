@@ -155,6 +155,11 @@ cache_expire = "10s"
 # The cache size for recommended/popular/latest items. The default value is 10.
 cache_size = 100
 
+# Maximum items per category in user recommendations (0 disables the cap).
+# In rank order, each item counts once per distinct nonempty category. Uncategorized items are unlimited.
+# After trying fallback recommenders, fill any remaining slots with skipped items in rank order.
+category_cap = 0
+
 # Recommended cache expire time. The default value is 72h.
 cache_expire = "72h"
 

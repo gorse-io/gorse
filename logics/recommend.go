@@ -17,6 +17,7 @@ package logics
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -105,6 +106,7 @@ func (r *Recommender) IsColdStart() bool {
 }
 
 func (r *Recommender) Recommend(ctx context.Context, limit int) (result []cache.Score, err error) {
+	useCategoryCap := r.config.CategoryCap > 0 && limit > 0
 	if !strings.EqualFold(r.config.Ranker.Type, "none") {
 		scores, err := r.cacheClient.SearchScores(ctx, cache.Recommend, r.userId, r.categories, 0, r.config.CacheSize)
 		if err != nil {
@@ -117,17 +119,70 @@ func (r *Recommender) Recommend(ctx context.Context, limit int) (result []cache.
 				result = append(result, score)
 			}
 		}
-	} else {
+	} else if !useCategoryCap {
 		result, _, err = r.RecommendSequential(ctx, result, r.config.CacheSize, r.config.Ranker.Recommenders...)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
+	}
+	if useCategoryCap {
+		return r.recommendWithCategoryCap(ctx, result, limit)
 	}
 	if len(result) >= limit && limit > 0 {
 		return result[:limit], nil
 	}
 	result, _, err = r.RecommendSequential(ctx, result, limit, r.config.Fallback.Recommenders...)
 	return result, errors.WithStack(err)
+}
+
+func (r *Recommender) recommendWithCategoryCap(ctx context.Context, ranked []cache.Score, limit int) ([]cache.Score, error) {
+	names := r.config.Fallback.Recommenders
+	if strings.EqualFold(r.config.Ranker.Type, "none") {
+		names = slices.Concat(r.config.Ranker.Recommenders, names)
+	}
+	seen := mapset.NewThreadUnsafeSet[string]()
+	counts := make(map[string]int)
+	atCap := func(category string) bool { return counts[category] >= r.config.CategoryCap }
+	var selected, skipped []cache.Score
+	for i := 0; ; i++ {
+		// External recommenders may return only IDs and non-personalized scores may omit categories.
+		for batch := range slices.Chunk(ranked, max(1, r.config.CacheSize)) {
+			items, err := r.dataClient.BatchGetItems(ctx, cache.ConvertDocumentsToValues(batch), data.GetOptions{})
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+			byID := lo.KeyBy(items, func(item data.Item) string { return item.ItemId })
+			for _, score := range batch {
+				if !seen.Add(score.Id) {
+					continue
+				}
+				categories := score.Categories
+				if item, ok := byID[score.Id]; ok {
+					categories = item.Categories
+				}
+				categories = lo.Compact(categories)
+				if slices.ContainsFunc(categories, atCap) {
+					skipped = append(skipped, score)
+					continue
+				}
+				for _, category := range lo.Uniq(categories) {
+					counts[category]++
+				}
+				selected = append(selected, score)
+				if len(selected) == limit {
+					return selected, nil
+				}
+			}
+		}
+		if i == len(names) {
+			return append(selected, skipped[:min(limit-len(selected), len(skipped))]...), nil
+		}
+		var err error
+		ranked, _, err = r.RecommendSequential(ctx, nil, 0, names[i])
+		if err != nil {
+			return nil, err
+		}
+	}
 }
 
 // RecommendSequential recommend items from multiple recommenders sequentially util reaching the limit.
