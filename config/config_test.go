@@ -117,6 +117,7 @@ func TestUnmarshal(t *testing.T) {
 	text = strings.ReplaceAll(text, "dashboard_password = \"\"", "dashboard_password = \"password\"")
 	text = strings.ReplaceAll(text, "admin_api_key = \"\"", "admin_api_key = \"super_api_key\"")
 	text = strings.ReplaceAll(text, "api_key = \"\"", "api_key = \"19260817\"")
+	text = strings.ReplaceAll(text, "category_cap = 0", "category_cap = 2")
 	text = strings.ReplaceAll(text, "table_prefix = \"\"", "table_prefix = \"gorse_\"")
 	text = strings.ReplaceAll(text, "cache_table_prefix = \"gorse_\"", "cache_table_prefix = \"gorse_cache_\"")
 	text = strings.ReplaceAll(text, "data_table_prefix = \"gorse_\"", "data_table_prefix = \"gorse_data_\"")
@@ -183,6 +184,7 @@ func TestUnmarshal(t *testing.T) {
 			assert.Equal(t, 10*time.Second, config.Server.CacheExpire)
 			// [recommend]
 			assert.Equal(t, 100, config.Recommend.CacheSize)
+			assert.Equal(t, 2, config.Recommend.CategoryCap)
 			assert.Equal(t, 72*time.Hour, config.Recommend.CacheExpire)
 			assert.Equal(t, 100, config.Recommend.ContextSize)
 			// [recommend.data_source]
