@@ -29,6 +29,7 @@ import (
 	"unsafe"
 
 	"github.com/gorse-io/gorse/common/floats"
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/xvec"
 	"github.com/pkg/errors"
@@ -64,6 +65,7 @@ func init() {
 type Xvec struct {
 	root              string
 	tablePrefix       string
+	metadata          parallel.Map[*CollectionInfo]
 	collections       sync.Map // map[string]*xvec.Collection
 	closed            atomic.Bool
 	numJobs           int
@@ -106,6 +108,7 @@ func (db *Xvec) Init() error {
 	cleanup := func() {
 		for _, item := range opened {
 			if db.collections.CompareAndDelete(item.name, item.collection) {
+				db.metadata.Delete(item.name)
 				_ = item.collection.Close()
 			}
 		}
@@ -188,31 +191,36 @@ func (db *Xvec) DescribeCollection(ctx context.Context, name string) (*Collectio
 	if err := ctx.Err(); err != nil {
 		return nil, errors.WithStack(err)
 	}
-	collection, err := db.collection(name)
-	if err != nil {
-		return nil, err
+	if db.closed.Load() {
+		return nil, errors.New("xvec database is closed")
 	}
-	field, found := collection.Schema().Field(xvecVectorField)
-	if !found {
-		return nil, errors.Errorf("xvec collection %s has no vector field", name)
-	}
-	var metric xvec.MetricType
-	switch params := field.EffectiveIndex().(type) {
-	case xvec.HNSWIndexParams:
-		metric = params.Metric
-	case xvec.FlatIndexParams:
-		metric = params.Metric
-	default:
-		return nil, errors.Errorf("xvec collection %s uses an unsupported vector index", name)
-	}
-	distance, err := xvecDistance(metric)
-	if err != nil {
-		return nil, err
-	}
-	return &CollectionInfo{
-		Name: name, Dimension: int(field.Dimension), Distance: distance,
-		Type: QuantizationNone,
-	}, nil
+	return db.metadata.LoadOrStore(ctx, name, func(context.Context) (*CollectionInfo, error) {
+		collection, err := db.collection(name)
+		if err != nil {
+			return nil, err
+		}
+		field, found := collection.Schema().Field(xvecVectorField)
+		if !found {
+			return nil, errors.Errorf("xvec collection %s has no vector field", name)
+		}
+		var metric xvec.MetricType
+		switch params := field.EffectiveIndex().(type) {
+		case xvec.HNSWIndexParams:
+			metric = params.Metric
+		case xvec.FlatIndexParams:
+			metric = params.Metric
+		default:
+			return nil, errors.Errorf("xvec collection %s uses an unsupported vector index", name)
+		}
+		distance, err := xvecDistance(metric)
+		if err != nil {
+			return nil, err
+		}
+		return &CollectionInfo{
+			Name: name, Dimension: int(field.Dimension), Distance: distance,
+			Type: QuantizationNone,
+		}, nil
+	})
 }
 
 func (db *Xvec) AddCollection(ctx context.Context, name string, dimensions int, distance Distance, config VectorConfig) error {
@@ -242,6 +250,7 @@ func (db *Xvec) AddCollection(ctx context.Context, name string, dimensions int, 
 		}
 		return errors.New("xvec database is closed")
 	}
+	db.metadata.Store(name, &CollectionInfo{Name: name, Dimension: dimensions, Distance: distance, Type: QuantizationNone})
 	return nil
 }
 
@@ -297,6 +306,7 @@ func (db *Xvec) DeleteCollection(ctx context.Context, name string) error {
 		}
 		return errors.WithStack(err)
 	}
+	db.metadata.Delete(name)
 	return nil
 }
 
@@ -444,7 +454,10 @@ func (db *Xvec) QueryVectors(ctx context.Context, name string, q Vector, categor
 			continue
 		}
 		result := ScoredVector{Id: document.PrimaryKey, Score: document.Score}
-		if info.Distance != Dot {
+		switch info.Distance {
+		case Euclidean:
+			result.Score = float32(math.Sqrt(float64(result.Score)))
+		case Cosine:
 			result.Score = -result.Score
 		}
 		if value, found := document.Field(xvecCategoriesField); found {

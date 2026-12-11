@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 	"github.com/qdrant/go-client/qdrant"
@@ -113,7 +114,8 @@ func qdrantConfig(path string) (*qdrant.Config, error) {
 }
 
 type Qdrant struct {
-	client *qdrant.Client
+	client   *qdrant.Client
+	metadata parallel.Map[*CollectionInfo]
 }
 
 func (db *Qdrant) Init() error {
@@ -133,46 +135,49 @@ func (db *Qdrant) ListCollections(ctx context.Context) ([]string, error) {
 }
 
 func (db *Qdrant) DescribeCollection(ctx context.Context, name string) (*CollectionInfo, error) {
-	info, err := db.client.GetCollectionInfo(ctx, name)
-	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+	return db.metadata.LoadOrStore(ctx, name, func(ctx context.Context) (*CollectionInfo, error) {
+		info, err := db.client.GetCollectionInfo(ctx, name)
+		if err != nil {
+			if status.Code(err) == codes.NotFound {
+				return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+			}
+			return nil, errors.WithStack(err)
 		}
-		return nil, errors.WithStack(err)
-	}
-	collectionParams := info.GetConfig().GetParams()
-	if _, ok := collectionParams.GetSparseVectorsConfig().GetMap()[qdrantVectorName]; ok {
-		return &CollectionInfo{Name: name, Dimension: 0, Distance: Dot}, nil
-	}
-	params, ok := collectionParams.GetVectorsConfig().GetParamsMap().GetMap()[qdrantVectorName]
-	if !ok {
-		return nil, fmt.Errorf("vector field %s: %w", qdrantVectorName, storage.ErrNotFound)
-	}
-	var distance Distance
-	switch params.GetDistance() {
-	case qdrant.Distance_Cosine:
-		distance = Cosine
-	case qdrant.Distance_Euclid:
-		distance = Euclidean
-	case qdrant.Distance_Dot:
-		distance = Dot
-	default:
-		return nil, fmt.Errorf("distance method %s %w", params.GetDistance().String(), storage.ErrNotSupported)
-	}
-	quantizationConfig := info.GetConfig().GetQuantizationConfig()
-	config, err := qdrantVectorConfig(quantizationConfig)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	return &CollectionInfo{
-		Name:         name,
-		Dimension:    int(params.GetSize()),
-		Distance:     distance,
-		VectorConfig: config,
-	}, nil
+		collectionParams := info.GetConfig().GetParams()
+		if _, ok := collectionParams.GetSparseVectorsConfig().GetMap()[qdrantVectorName]; ok {
+			return &CollectionInfo{Name: name, Dimension: 0, Distance: Dot}, nil
+		}
+		params, ok := collectionParams.GetVectorsConfig().GetParamsMap().GetMap()[qdrantVectorName]
+		if !ok {
+			return nil, fmt.Errorf("vector field %s: %w", qdrantVectorName, storage.ErrNotFound)
+		}
+		var distance Distance
+		switch params.GetDistance() {
+		case qdrant.Distance_Cosine:
+			distance = Cosine
+		case qdrant.Distance_Euclid:
+			distance = Euclidean
+		case qdrant.Distance_Dot:
+			distance = Dot
+		default:
+			return nil, fmt.Errorf("distance method %s %w", params.GetDistance().String(), storage.ErrNotSupported)
+		}
+		quantizationConfig := info.GetConfig().GetQuantizationConfig()
+		config, err := qdrantVectorConfig(quantizationConfig)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		return &CollectionInfo{
+			Name:         name,
+			Dimension:    int(params.GetSize()),
+			Distance:     distance,
+			VectorConfig: config,
+		}, nil
+	})
 }
 
 func (db *Qdrant) AddCollection(ctx context.Context, name string, dimensions int, distance Distance, config VectorConfig) error {
+	info := &CollectionInfo{Name: name, Dimension: dimensions, Distance: distance, VectorConfig: config}
 	if dimensions == 0 {
 		if distance != Dot {
 			return fmt.Errorf("distance method for sparse vector %w", storage.ErrNotSupported)
@@ -180,7 +185,7 @@ func (db *Qdrant) AddCollection(ctx context.Context, name string, dimensions int
 		if config != (VectorConfig{}) {
 			return fmt.Errorf("quantization for sparse vector %w", storage.ErrNotSupported)
 		}
-		return db.createCollection(ctx, name, &qdrant.CreateCollection{
+		return db.createCollection(ctx, info, &qdrant.CreateCollection{
 			CollectionName: name,
 			SparseVectorsConfig: qdrant.NewSparseVectorsConfig(map[string]*qdrant.SparseVectorParams{
 				qdrantVectorName: {},
@@ -204,7 +209,11 @@ func (db *Qdrant) AddCollection(ctx context.Context, name string, dimensions int
 		return errors.WithStack(err)
 	}
 
-	return db.createCollection(ctx, name, &qdrant.CreateCollection{
+	info.VectorConfig, err = qdrantVectorConfig(quantizationConfig)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	return db.createCollection(ctx, info, &qdrant.CreateCollection{
 		CollectionName: name,
 		VectorsConfig: qdrant.NewVectorsConfigMap(map[string]*qdrant.VectorParams{
 			qdrantVectorName: {
@@ -217,14 +226,14 @@ func (db *Qdrant) AddCollection(ctx context.Context, name string, dimensions int
 	})
 }
 
-func (db *Qdrant) createCollection(ctx context.Context, name string, request *qdrant.CreateCollection) error {
+func (db *Qdrant) createCollection(ctx context.Context, info *CollectionInfo, request *qdrant.CreateCollection) error {
 	err := db.client.CreateCollection(ctx, request)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
 	_, err = db.client.CreateFieldIndex(ctx, &qdrant.CreateFieldIndexCollection{
-		CollectionName: name,
+		CollectionName: info.Name,
 		Wait:           new(true),
 		FieldName:      qdrantPayloadTimestampKey,
 		FieldType:      qdrant.FieldType_FieldTypeInteger.Enum(),
@@ -233,7 +242,7 @@ func (db *Qdrant) createCollection(ctx context.Context, name string, request *qd
 		return errors.WithStack(err)
 	}
 	_, err = db.client.CreateFieldIndex(ctx, &qdrant.CreateFieldIndexCollection{
-		CollectionName: name,
+		CollectionName: info.Name,
 		Wait:           new(true),
 		FieldName:      qdrantPayloadHiddenKey,
 		FieldType:      qdrant.FieldType_FieldTypeBool.Enum(),
@@ -242,12 +251,16 @@ func (db *Qdrant) createCollection(ctx context.Context, name string, request *qd
 		return errors.WithStack(err)
 	}
 	_, err = db.client.CreateFieldIndex(ctx, &qdrant.CreateFieldIndexCollection{
-		CollectionName: name,
+		CollectionName: info.Name,
 		Wait:           new(true),
 		FieldName:      qdrantPayloadCategoriesKey,
 		FieldType:      qdrant.FieldType_FieldTypeKeyword.Enum(),
 	})
-	return errors.WithStack(err)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+	db.metadata.Store(info.Name, info)
+	return nil
 }
 
 func qdrantQuantizationConfig(config VectorConfig) (*qdrant.QuantizationConfig, error) {
@@ -356,7 +369,11 @@ func qdrantVectorConfig(config *qdrant.QuantizationConfig) (VectorConfig, error)
 }
 
 func (db *Qdrant) DeleteCollection(ctx context.Context, name string) error {
-	return db.client.DeleteCollection(ctx, name)
+	if err := db.client.DeleteCollection(ctx, name); err != nil {
+		return err
+	}
+	db.metadata.Delete(name)
+	return nil
 }
 
 func (db *Qdrant) CountVectors(ctx context.Context, collection string) (int64, error) {

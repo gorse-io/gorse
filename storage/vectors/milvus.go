@@ -17,12 +17,14 @@ package vectors
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/milvus-io/milvus/client/v2/column"
 	"github.com/milvus-io/milvus/client/v2/entity"
@@ -90,7 +92,8 @@ func milvusConfig(path string) (*milvusclient.ClientConfig, error) {
 }
 
 type Milvus struct {
-	client *milvusclient.Client
+	client   *milvusclient.Client
+	metadata parallel.Map[*CollectionInfo]
 }
 
 func (db *Milvus) Init() error {
@@ -114,59 +117,62 @@ func (db *Milvus) ListCollections(ctx context.Context) ([]string, error) {
 }
 
 func (db *Milvus) DescribeCollection(ctx context.Context, name string) (*CollectionInfo, error) {
-	collection, err := db.client.DescribeCollection(ctx, milvusclient.NewDescribeCollectionOption(name))
-	if err != nil {
+	return db.metadata.LoadOrStore(ctx, name, func(ctx context.Context) (*CollectionInfo, error) {
+		collection, err := db.client.DescribeCollection(ctx, milvusclient.NewDescribeCollectionOption(name))
 		if errors.Is(err, merr.ErrCollectionNotFound) {
 			return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
 		}
-		return nil, errors.WithStack(err)
-	}
-	dimension, err := milvusVectorDimension(collection)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	idx, err := db.client.DescribeIndex(ctx, milvusclient.NewDescribeIndexOption(name, milvusVectorField))
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	var distance Distance
-	switch metricType := entity.MetricType(idx.Params()[index.MetricTypeKey]); metricType {
-	case "", entity.COSINE:
-		distance = Cosine
-	case entity.L2:
-		distance = Euclidean
-	case entity.IP:
-		distance = Dot
-	default:
-		return nil, fmt.Errorf("distance method %s %w", metricType, storage.ErrNotSupported)
-	}
-	config := VectorConfig{}
-	switch index.IndexType(idx.Params()[index.IndexTypeKey]) {
-	case milvusIVFRQIndexType:
-		config.Type = QuantizationRQ
-	case index.IvfSQ8:
-		config.Type = QuantizationSQ
-		config.Bits = 8
-	case index.IvfPQ:
-		config.Type = QuantizationPQ
-		m, err := strconv.Atoi(idx.Params()["m"])
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
-		nbits, err := strconv.Atoi(idx.Params()["nbits"])
+		dimension, err := milvusVectorDimension(collection)
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
-		if dimension > 0 {
-			config.Bits = m * nbits / dimension
+		idx, err := db.client.DescribeIndex(ctx, milvusclient.NewDescribeIndexOption(name, milvusVectorField))
+		if err != nil {
+			return nil, errors.WithStack(err)
 		}
-	}
-	return &CollectionInfo{
-		Name:         name,
-		Dimension:    dimension,
-		Distance:     distance,
-		VectorConfig: config,
-	}, nil
+		params := idx.Params()
+		var distance Distance
+		switch metricType := entity.MetricType(params[index.MetricTypeKey]); metricType {
+		case "", entity.COSINE:
+			distance = Cosine
+		case entity.L2:
+			distance = Euclidean
+		case entity.IP:
+			distance = Dot
+		default:
+			return nil, fmt.Errorf("distance method %s %w", metricType, storage.ErrNotSupported)
+		}
+		config := VectorConfig{}
+		switch index.IndexType(params[index.IndexTypeKey]) {
+		case milvusIVFRQIndexType:
+			config.Type = QuantizationRQ
+		case index.IvfSQ8:
+			config.Type = QuantizationSQ
+			config.Bits = 8
+		case index.IvfPQ:
+			config.Type = QuantizationPQ
+			m, err := strconv.Atoi(params["m"])
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+			nbits, err := strconv.Atoi(params["nbits"])
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+			if dimension > 0 {
+				config.Bits = m * nbits / dimension
+			}
+		}
+		return &CollectionInfo{
+			Name:         name,
+			Dimension:    dimension,
+			Distance:     distance,
+			VectorConfig: config,
+		}, nil
+	})
 }
 
 func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int, distance Distance, config VectorConfig) error {
@@ -238,7 +244,24 @@ func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	return errors.WithStack(loadTask.Await(ctx))
+	if err := loadTask.Await(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	if config.Bits == 0 {
+		switch config.Type {
+		case QuantizationSQ:
+			config.Bits = 8
+		case QuantizationPQ:
+			config.Bits = defaultMilvusPQBits
+		}
+	}
+	db.metadata.Store(name, &CollectionInfo{
+		Name:         name,
+		Dimension:    dimensions,
+		Distance:     distance,
+		VectorConfig: config,
+	})
+	return nil
 }
 
 func milvusVectorDimension(collection *entity.Collection) (int, error) {
@@ -266,10 +289,14 @@ func (db *Milvus) DeleteCollection(ctx context.Context, name string) error {
 		return errors.WithStack(err)
 	}
 	if !exists {
+		db.metadata.Delete(name)
 		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
 	}
-	err = db.client.DropCollection(ctx, milvusclient.NewDropCollectionOption(name))
-	return errors.WithStack(err)
+	if err := db.client.DropCollection(ctx, milvusclient.NewDropCollectionOption(name)); err != nil {
+		return errors.WithStack(err)
+	}
+	db.metadata.Delete(name)
+	return nil
 }
 
 func (db *Milvus) CountVectors(ctx context.Context, collection string) (int64, error) {
@@ -508,7 +535,7 @@ func (db *Milvus) QueryVectors(ctx context.Context, collection string, q Vector,
 
 			score := result.Scores[i]
 			if distance == Euclidean {
-				score = -score
+				score = float32(math.Sqrt(float64(score)))
 			}
 			vectors = append(vectors, ScoredVector{
 				Id:         id,
@@ -554,31 +581,21 @@ func milvusIndex(metricType entity.MetricType, dimensions int, config VectorConf
 }
 
 func (db *Milvus) searchParam(ctx context.Context, collection string) (index.AnnParam, Distance, error) {
-	idx, err := db.client.DescribeIndex(ctx, milvusclient.NewDescribeIndexOption(collection, milvusVectorField))
+	info, err := db.DescribeCollection(ctx, collection)
 	if err != nil {
-		return nil, Cosine, errors.WithStack(err)
+		return nil, Cosine, err
 	}
-	var distance Distance
-	switch metricType := entity.MetricType(idx.Params()[index.MetricTypeKey]); metricType {
-	case "", entity.COSINE:
-		distance = Cosine
-	case entity.L2:
-		distance = Euclidean
-	case entity.IP:
-		distance = Dot
-	default:
-		return nil, Cosine, fmt.Errorf("distance method %s %w", metricType, storage.ErrNotSupported)
+	if info.Dimension == 0 {
+		return index.NewSparseAnnParam(), info.Distance, nil
 	}
-	switch index.IndexType(idx.Params()[index.IndexTypeKey]) {
-	case index.SparseInverted, index.SparseWAND:
-		return index.NewSparseAnnParam(), distance, nil
-	case milvusIVFRQIndexType:
-		return index.NewIvfRabitQAnnParam(defaultMilvusRQNProbe).WithRefineK(defaultMilvusRQRefineK), distance, nil
-	case index.IvfPQ, index.IvfSQ8:
+	switch info.Type {
+	case QuantizationRQ:
+		return index.NewIvfRabitQAnnParam(defaultMilvusRQNProbe).WithRefineK(defaultMilvusRQRefineK), info.Distance, nil
+	case QuantizationPQ, QuantizationSQ:
 		searchParam := index.NewCustomAnnParam()
 		searchParam.WithExtraParam("nprobe", defaultMilvusRQNProbe)
-		return searchParam, distance, nil
+		return searchParam, info.Distance, nil
 	default:
-		return index.NewHNSWAnnParam(100), distance, nil
+		return index.NewHNSWAnnParam(100), info.Distance, nil
 	}
 }

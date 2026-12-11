@@ -97,7 +97,7 @@ func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient
 		}
 		score := float64(neighbor.Score) * scoreScale
 		if distance == vectors.Euclidean {
-			score = 1 / (1 - score)
+			score = 1 / (1 + score)
 		}
 		scores = append(scores, cache.Score{Id: neighbor.Id, Score: score})
 		if len(scores) == n {

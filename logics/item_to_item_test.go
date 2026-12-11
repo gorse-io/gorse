@@ -25,8 +25,32 @@ import (
 	"github.com/gorse-io/gorse/dataset"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
+
+func (suite *ItemToItemTestSuite) TestQueryItemToItemEmbeddingScores() {
+	t := suite.T()
+	ctx := t.Context()
+	cfg := config.ItemToItemConfig{Name: "embedding", Type: "embedding", Column: "item.Labels.embedding"}
+	collection := vectors.ItemToItemCollection(cfg.Name)
+	require.NoError(t, suite.vectorClient.AddCollection(ctx, collection, 1, vectors.Euclidean, vectors.VectorConfig{}))
+	require.NoError(t, suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "query", Values: []float32{0}},
+		{Id: "identical", Values: []float32{0}},
+		{Id: "near", Values: []float32{0.5}},
+		{Id: "unit", Values: []float32{1}},
+		{Id: "far", Values: []float32{2}},
+	}))
+	require.NoError(t, suite.dataClient.BatchInsertItems(ctx, []data.Item{{ItemId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
+	scores, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg, "query", nil, 4)
+	require.NoError(t, err)
+	require.Len(t, scores, 4)
+	for i, id := range []string{"identical", "near", "unit", "far"} {
+		require.Equal(t, id, scores[i].Id)
+		require.InDelta(t, []float64{1, 2.0 / 3, 0.5, 1.0 / 3}[i], scores[i].Score, 1e-6)
+	}
+}
 
 type ItemToItemTestSuite struct {
 	suite.Suite

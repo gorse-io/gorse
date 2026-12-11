@@ -17,6 +17,7 @@ package vectors
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/go-openapi/strfmt"
 	"github.com/google/uuid"
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 	"github.com/weaviate/weaviate-go-client/v4/weaviate"
@@ -32,6 +34,7 @@ import (
 	"github.com/weaviate/weaviate-go-client/v4/weaviate/filters"
 	"github.com/weaviate/weaviate-go-client/v4/weaviate/graphql"
 	"github.com/weaviate/weaviate/entities/models"
+	"github.com/weaviate/weaviate/entities/schema"
 )
 
 const (
@@ -88,7 +91,8 @@ func weaviateConfig(path string) (*weaviate.Config, error) {
 }
 
 type Weaviate struct {
-	client *weaviate.Client
+	client   *weaviate.Client
+	metadata parallel.Map[*CollectionInfo]
 }
 
 func (db *Weaviate) Init() error {
@@ -110,44 +114,47 @@ func (db *Weaviate) ListCollections(ctx context.Context) ([]string, error) {
 	}
 	var names []string
 	for _, class := range s.Classes {
-		names = append(names, uncapitalize(class.Class))
+		names = append(names, schema.LowercaseFirstLetter(class.Class))
 	}
 	return names, nil
 }
 
 func (db *Weaviate) DescribeCollection(ctx context.Context, name string) (*CollectionInfo, error) {
-	class, err := db.client.Schema().ClassGetter().WithClassName(capitalize(name)).Do(ctx)
-	if err != nil {
-		var clientErr *fault.WeaviateClientError
-		if errors.As(err, &clientErr) && clientErr.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+	className := schema.UppercaseClassName(name)
+	return db.metadata.LoadOrStore(ctx, className, func(ctx context.Context) (*CollectionInfo, error) {
+		class, err := db.client.Schema().ClassGetter().WithClassName(className).Do(ctx)
+		if err != nil {
+			var clientErr *fault.WeaviateClientError
+			if errors.As(err, &clientErr) && clientErr.StatusCode == http.StatusNotFound {
+				return nil, fmt.Errorf("collection %s: %w", className, storage.ErrNotFound)
+			}
+			return nil, errors.WithStack(err)
 		}
-		return nil, errors.WithStack(err)
-	}
-	vectorIndexConfig, ok := class.VectorIndexConfig.(map[string]any)
-	if !ok {
-		return nil, errors.Errorf("failed to parse vector index config for collection %s", name)
-	}
-	var distance Distance
-	switch distanceValue := vectorIndexConfig["distance"].(string); distanceValue {
-	case "", "cosine":
-		distance = Cosine
-	case "l2-squared":
-		distance = Euclidean
-	case "dot":
-		distance = Dot
-	default:
-		return nil, fmt.Errorf("distance method %s %w", distanceValue, storage.ErrNotSupported)
-	}
-	config, err := weaviateVectorConfig(vectorIndexConfig)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	return &CollectionInfo{
-		Name:         name,
-		Distance:     distance,
-		VectorConfig: config,
-	}, nil
+		vectorIndexConfig, ok := class.VectorIndexConfig.(map[string]any)
+		if !ok {
+			return nil, errors.Errorf("failed to parse vector index config for collection %s", className)
+		}
+		var distance Distance
+		switch distanceValue := vectorIndexConfig["distance"].(string); distanceValue {
+		case "", "cosine":
+			distance = Cosine
+		case "l2-squared":
+			distance = Euclidean
+		case "dot":
+			distance = Dot
+		default:
+			return nil, fmt.Errorf("distance method %s %w", distanceValue, storage.ErrNotSupported)
+		}
+		config, err := weaviateVectorConfig(vectorIndexConfig)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		return &CollectionInfo{
+			Name:         schema.LowercaseFirstLetter(className),
+			Distance:     distance,
+			VectorConfig: config,
+		}, nil
+	})
 }
 
 func (db *Weaviate) AddCollection(ctx context.Context, name string, dimensions int, distance Distance, config VectorConfig) error {
@@ -172,7 +179,7 @@ func (db *Weaviate) AddCollection(ctx context.Context, name string, dimensions i
 	}
 
 	class := &models.Class{
-		Class:      capitalize(name),
+		Class:      schema.UppercaseClassName(name),
 		Vectorizer: "none",
 		Properties: []*models.Property{
 			{
@@ -197,8 +204,11 @@ func (db *Weaviate) AddCollection(ctx context.Context, name string, dimensions i
 		},
 		VectorIndexConfig: vectorIndexConfig,
 	}
-	err := db.client.Schema().ClassCreator().WithClass(class).Do(ctx)
-	return errors.WithStack(err)
+	if err := db.client.Schema().ClassCreator().WithClass(class).Do(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	db.metadata.Store(class.Class, &CollectionInfo{Name: schema.LowercaseFirstLetter(class.Class), Distance: distance, VectorConfig: config})
+	return nil
 }
 
 func weaviateApplyQuantization(vectorIndexConfig map[string]any, config VectorConfig) error {
@@ -252,20 +262,24 @@ func weaviateVectorConfig(vectorIndexConfig map[string]any) (VectorConfig, error
 }
 
 func (db *Weaviate) DeleteCollection(ctx context.Context, name string) error {
-	exists, err := db.client.Schema().ClassExistenceChecker().WithClassName(capitalize(name)).Do(ctx)
+	className := schema.UppercaseClassName(name)
+	exists, err := db.client.Schema().ClassExistenceChecker().WithClassName(className).Do(ctx)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 	if !exists {
 		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
 	}
-	err = db.client.Schema().ClassDeleter().WithClassName(capitalize(name)).Do(ctx)
-	return errors.WithStack(err)
+	if err = db.client.Schema().ClassDeleter().WithClassName(className).Do(ctx); err != nil {
+		return errors.WithStack(err)
+	}
+	db.metadata.Delete(className)
+	return nil
 }
 
 func (db *Weaviate) CountVectors(ctx context.Context, collection string) (int64, error) {
 	result, err := db.client.GraphQL().Aggregate().
-		WithClassName(capitalize(collection)).
+		WithClassName(schema.UppercaseClassName(collection)).
 		WithFields(graphql.Field{
 			Name:   "meta",
 			Fields: []graphql.Field{{Name: "count"}},
@@ -281,7 +295,7 @@ func (db *Weaviate) CountVectors(ctx context.Context, collection string) (int64,
 	if !ok {
 		return 0, errors.Errorf("failed to parse aggregate response for collection %s", collection)
 	}
-	groups, ok := aggregate[capitalize(collection)].([]any)
+	groups, ok := aggregate[schema.UppercaseClassName(collection)].([]any)
 	if !ok || len(groups) == 0 {
 		return 0, errors.Errorf("failed to parse aggregate response for collection %s", collection)
 	}
@@ -307,7 +321,7 @@ func (db *Weaviate) AddVectors(ctx context.Context, collection string, vectors [
 	objects := make([]*models.Object, 0, len(vectors))
 	for _, vector := range vectors {
 		objects = append(objects, &models.Object{
-			Class: capitalize(collection),
+			Class: schema.UppercaseClassName(collection),
 			ID:    strfmt.UUID(uuid.NewMD5(uuid.NameSpaceURL, []byte(vector.Id)).String()),
 			Properties: map[string]any{
 				"originalId":                 vector.Id,
@@ -338,7 +352,7 @@ func (db *Weaviate) GetVectors(ctx context.Context, collection string, ids []str
 		{Name: "_additional", Fields: []graphql.Field{{Name: "vector"}}},
 	}
 	result, err := db.client.GraphQL().Get().
-		WithClassName(capitalize(collection)).
+		WithClassName(schema.UppercaseClassName(collection)).
 		WithFields(fields...).
 		WithWhere(filters.Where().
 			WithPath([]string{"id"}).
@@ -356,7 +370,7 @@ func (db *Weaviate) GetVectors(ctx context.Context, collection string, ids []str
 	if !ok {
 		return nil, errors.Errorf("failed to parse vectors for collection %s", collection)
 	}
-	items, ok := data[capitalize(collection)].([]any)
+	items, ok := data[schema.UppercaseClassName(collection)].([]any)
 	if !ok {
 		return nil, errors.Errorf("failed to parse vectors for collection %s", collection)
 	}
@@ -401,7 +415,7 @@ func (db *Weaviate) GetVectors(ctx context.Context, collection string, ids []str
 
 func (db *Weaviate) DeleteVectors(ctx context.Context, collection string, timestamp time.Time) error {
 	_, err := db.client.Batch().ObjectsBatchDeleter().
-		WithClassName(capitalize(collection)).
+		WithClassName(schema.UppercaseClassName(collection)).
 		WithWhere(filters.Where().
 			WithPath([]string{weaviatePayloadTimestampKey}).
 			WithOperator(filters.LessThan).
@@ -424,7 +438,7 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 
 	explore := db.client.GraphQL().NearVectorArgBuilder().WithVector(q.Float32Values())
 	builder := db.client.GraphQL().Get().
-		WithClassName(capitalize(collection)).
+		WithClassName(schema.UppercaseClassName(collection)).
 		WithFields(fields...).
 		WithNearVector(explore).
 		WithLimit(topK)
@@ -454,7 +468,14 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 	}
 
 	data := result.Data["Get"].(map[string]any)
-	items := data[capitalize(collection)].([]any)
+	items := data[schema.UppercaseClassName(collection)].([]any)
+	if len(items) == 0 {
+		return []ScoredVector{}, nil
+	}
+	info, err := db.DescribeCollection(ctx, collection)
+	if err != nil {
+		return nil, err
+	}
 	results := make([]ScoredVector, 0, len(items))
 	for _, item := range items {
 		m := item.(map[string]any)
@@ -467,26 +488,17 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 		}
 		additional := m["_additional"].(map[string]any)
 		distance := additional["distance"].(float64)
+		if info.Distance == Euclidean {
+			distance = math.Sqrt(distance)
+		} else {
+			distance = -distance
+		}
 		results = append(results, ScoredVector{
 			Id:         id,
 			IsHidden:   m[weaviatePayloadHiddenKey].(bool),
 			Categories: cats,
-			Score:      -float32(distance),
+			Score:      float32(distance),
 		})
 	}
 	return results, nil
-}
-
-func capitalize(s string) string {
-	if len(s) == 0 {
-		return s
-	}
-	return strings.ToUpper(s[:1]) + s[1:]
-}
-
-func uncapitalize(s string) string {
-	if len(s) == 0 {
-		return s
-	}
-	return strings.ToLower(s[:1]) + s[1:]
 }

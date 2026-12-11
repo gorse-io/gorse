@@ -140,7 +140,9 @@ func Float16Values(values []byte) []uint16 {
 	return unsafe.Slice((*uint16)(unsafe.Pointer(unsafe.SliceData(values))), len(values)/2)
 }
 
-// ScoredVector is a vector with a similarity score. Higher scores indicate greater similarity.
+// ScoredVector is a query result. For Euclidean collections, Score is the
+// Euclidean distance (not squared), and smaller is nearer.
+// For dot product and cosine, higher scores indicate greater similarity.
 type ScoredVector struct {
 	Vector
 	Score float32

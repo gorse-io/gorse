@@ -1358,11 +1358,11 @@ func (suite *ServerTestSuite) TestItemToItem() {
 	}))
 
 	expected := suite.marshal([]cache.Score{
-		{Id: "near", Score: 0.990103795941627, Categories: []string{"movie", "drama"}},
-		{Id: "far", Score: 0.009900990099009901, Categories: []string{"movie"}},
+		{Id: "near", Score: 0.9091110864498946, Categories: []string{"movie", "drama"}},
+		{Id: "far", Score: 1.0 / 11, Categories: []string{"movie"}},
 	})
 	expectedAllCategories := suite.marshal([]cache.Score{
-		{Id: "near", Score: 0.990103795941627, Categories: []string{"movie", "drama"}},
+		{Id: "near", Score: 0.9091110864498946, Categories: []string{"movie", "drama"}},
 	})
 	apitest.New().Handler(suite.handler).Get("/api/item/"+"source"+"/neighbors").
 		Query("category", "movie").Header("X-API-Key", apiKey).
