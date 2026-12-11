@@ -615,6 +615,24 @@ func (s *ValidateTestSuite) TestDuplicateNonPersonalized() {
 	s.Error(s.Validate())
 }
 
+func (s *ValidateTestSuite) TestItemToItemScore() {
+	s.Recommend.ItemToItem = []ItemToItemConfig{{Name: "neighbors", Type: "users"}}
+	rec := &s.Recommend.ItemToItem[0]
+	s.Recommend.Ranker.Recommenders = []string{rec.FullName()}
+	for _, score := range []string{"", "score * len(item.Categories)", "1"} {
+		rec.Score = score
+		s.NoError(s.Validate(), score)
+	}
+	before, rankerBefore := rec.Hash(&s.Recommend), s.Recommend.Hash()
+	rec.Score = "score / 2"
+	s.NotEqual(before, rec.Hash(&s.Recommend))
+	s.NotEqual(rankerBefore, s.Recommend.Hash())
+	for _, score := range []string{"score +", "missing", "item.Missing", "item.Comment", "score > 0"} {
+		rec.Score = score
+		s.ErrorContains(s.Validate(), "score", score)
+	}
+}
+
 func (s *ValidateTestSuite) TestDuplicateItemToItem() {
 	s.Recommend.ItemToItem = []ItemToItemConfig{{
 		Name: "item_to_item",

@@ -15,6 +15,7 @@
 package logics
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -101,11 +102,52 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 			score = 1 / (1 - score)
 		}
 		scores = append(scores, cache.Score{Id: neighbor.Id, Score: score, Categories: neighbor.Categories})
-		if len(scores) == n {
+		if itemToItemConfig.Score == "" && len(scores) == n {
 			break
 		}
 	}
-	return scores, nil
+	if itemToItemConfig.Score == "" || len(scores) == 0 {
+		return scores, nil
+	}
+	scores, err = rerankItemToItem(ctx, dataClient, itemToItemConfig, scores)
+	if err != nil {
+		return nil, err
+	}
+	return scores[:min(n, len(scores))], nil
+}
+
+func rerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
+	program, err := cfg.CompileScore(data.Item{})
+	if err != nil {
+		return nil, errors.Wrap(err, "compile item-to-item score")
+	}
+	ids := make([]string, len(scores))
+	for i, score := range scores {
+		ids[i] = score.Id
+	}
+	items, err := dataClient.BatchGetItems(ctx, ids, data.GetOptions{})
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	byID := make(map[string]data.Item, len(items))
+	for _, item := range items {
+		byID[item.ItemId] = item
+	}
+	reranked := scores[:0]
+	for _, score := range scores {
+		item, ok := byID[score.Id]
+		if !ok {
+			continue
+		}
+		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
+		if err != nil {
+			return nil, errors.Wrapf(err, "evaluate item-to-item score for %s", score.Id)
+		}
+		score.Score = value.(float64)
+		reranked = append(reranked, score)
+	}
+	slices.SortStableFunc(reranked, func(a, b cache.Score) int { return cmp.Compare(b.Score, a.Score) })
+	return reranked, nil
 }
 
 func NewItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (ItemToItem, error) {
