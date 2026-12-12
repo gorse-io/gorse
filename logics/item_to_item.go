@@ -117,7 +117,10 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 }
 
 func rerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
-	program, err := cfg.CompileScore(data.Item{})
+	program, err := expr.Compile(cfg.Score, expr.Env(map[string]any{
+		"score": float64(0),
+		"item":  data.Item{},
+	}), expr.AsFloat64(), expr.WarnOnAny())
 	if err != nil {
 		return nil, errors.Wrap(err, "compile item-to-item score")
 	}

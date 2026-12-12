@@ -115,6 +115,12 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.InDelta(2+scores[1].Score, reranked[0].Score, 1e-6)
 	suite.Equal([]string{"movie"}, reranked[0].Categories)
 
+	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
+		cfg.ItemToItem[0].Score = score
+		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+		suite.ErrorContains(err, "compile item-to-item score", score)
+	}
+
 	collection := vectors.ItemToItemCollection("tags-vector")
 	suite.NoError(suite.vectorClient.AddCollection(ctx, collection, 0, vectors.Dot, vectors.VectorConfig{}))
 	suite.NoError(suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
@@ -150,6 +156,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Require().Len(scores, 1)
 	suite.Equal("near", scores[0].Id)
 	suite.InDelta(3, scores[0].Score, 1e-6)
+
 }
 
 func (suite *RecommenderTestSuite) TestLatest() {

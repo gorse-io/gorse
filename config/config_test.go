@@ -627,10 +627,8 @@ func (s *ValidateTestSuite) TestItemToItemScore() {
 	rec.Score = "score / 2"
 	s.NotEqual(before, rec.Hash(&s.Recommend))
 	s.NotEqual(rankerBefore, s.Recommend.Hash())
-	for _, score := range []string{"score +", "missing", "item.Missing", "item.Comment", "score > 0"} {
-		rec.Score = score
-		s.ErrorContains(s.Validate(), "score", score)
-	}
+	rec.Score = "score +"
+	s.Error(s.Validate())
 }
 
 func (s *ValidateTestSuite) TestDuplicateItemToItem() {
