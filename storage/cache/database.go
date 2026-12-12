@@ -46,6 +46,9 @@ const (
 	RecommendDigest                  = "recommend_digest"
 	RecommendUpdateTime              = "recommend_update_time"
 
+	// ReadBloomFilter stores a binary Bloom filter of a user's read item IDs.
+	ReadBloomFilter = "read_bloom_filter"
+
 	// ItemCategories is the set of item categories. The format of key:
 	//	Global item categories - item_categories
 	ItemCategories = "item_categories"
@@ -102,7 +105,7 @@ func Key(keys ...string) string {
 
 type Value struct {
 	name  string
-	value string
+	value []byte
 }
 
 // Name returns the name of the value.
@@ -110,31 +113,39 @@ func (v Value) Name() string {
 	return v.name
 }
 
-// Value returns the raw string representation of the value.
-func (v Value) Value() string {
+// Value returns the raw bytes of the value.
+func (v Value) Value() []byte {
 	return v.value
 }
 
 func String(name, value string) Value {
+	return Bytes(name, []byte(value))
+}
+
+// Bytes creates a cache entry containing arbitrary bytes.
+func Bytes(name string, value []byte) Value {
+	if value == nil {
+		value = []byte{}
+	}
 	return Value{name: name, value: value}
 }
 
 func Integer(name string, value int) Value {
-	return Value{name: name, value: strconv.Itoa(value)}
+	return String(name, strconv.Itoa(value))
 }
 
 func Time(name string, value time.Time) Value {
-	return Value{name: name, value: value.String()}
+	return String(name, value.String())
 }
 
 type ReturnValue struct {
-	value  string
+	value  []byte
 	err    error
 	exists bool
 }
 
 // NewReturnValue creates a return value with the specified existence state.
-func NewReturnValue(value string, exists bool) *ReturnValue {
+func NewReturnValue(value []byte, exists bool) *ReturnValue {
 	return &ReturnValue{value: value, exists: exists}
 }
 
@@ -150,6 +161,17 @@ func (r *ReturnValue) String() (string, error) {
 	if !r.exists {
 		return "", nil
 	}
+	return string(r.value), nil
+}
+
+// Bytes returns the raw value, or nil if the key does not exist.
+func (r *ReturnValue) Bytes() ([]byte, error) {
+	if r.err != nil || !r.exists {
+		return nil, r.err
+	}
+	if r.value == nil {
+		return []byte{}, nil
+	}
 	return r.value, nil
 }
 
@@ -160,7 +182,7 @@ func (r *ReturnValue) Integer() (int, error) {
 	if !r.exists {
 		return 0, nil
 	}
-	return strconv.Atoi(r.value)
+	return strconv.Atoi(string(r.value))
 }
 
 func (r *ReturnValue) Time() (time.Time, error) {
@@ -170,7 +192,7 @@ func (r *ReturnValue) Time() (time.Time, error) {
 	if !r.exists {
 		return time.Time{}, nil
 	}
-	t, err := dateparse.ParseAny(r.value)
+	t, err := dateparse.ParseAny(string(r.value))
 	if err != nil {
 		return time.Time{}, errors.WithStack(err)
 	}
