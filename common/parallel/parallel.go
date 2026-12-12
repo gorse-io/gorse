@@ -209,6 +209,32 @@ func Split[T any](a []T, n int) [][]T {
 	return chunks
 }
 
+// Range is a half-open interval [Start, End).
+type Range struct {
+	Start, End int
+}
+
+// SplitRange partitions [0, length) into at most n nonempty ranges.
+// As in Split, n must be positive for a nonempty input and larger groups come first.
+func SplitRange(length, n int) []Range {
+	if length == 0 {
+		return nil
+	}
+	n = min(length, n)
+	size, extra := length/n, length%n
+	ranges := make([]Range, n)
+	start := 0
+	for i := range ranges {
+		end := start + size
+		if i < extra {
+			end++
+		}
+		ranges[i] = Range{start, end}
+		start = end
+	}
+	return ranges
+}
+
 type Context struct {
 	sem         chan struct{}
 	detachedSem chan struct{}

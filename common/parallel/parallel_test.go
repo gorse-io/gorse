@@ -172,6 +172,12 @@ func TestParallelCancel(t *testing.T) {
 	})
 }
 
+func TestSplitRange(t *testing.T) {
+	assert.Equal(t, []Range{{0, 4}, {4, 7}, {7, 10}}, SplitRange(10, 3))
+	assert.Equal(t, []Range{{0, 1}, {1, 2}}, SplitRange(2, 4))
+	assert.Empty(t, SplitRange(0, 3))
+}
+
 func TestSplit(t *testing.T) {
 	a := []int{1, 2, 3, 4, 5, 6}
 	b := Split(a, 3)

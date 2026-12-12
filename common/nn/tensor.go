@@ -630,44 +630,37 @@ func (t *Tensor) batchMatMul(other *Tensor, transpose1, transpose2 bool, jobs in
 		panic("BatchMatMul requires 3-D tensors")
 	}
 	var b, m, n, k int
-	var result []float32
 	if !transpose1 && !transpose2 {
 		if t.shape[0] != other.shape[0] || t.shape[2] != other.shape[1] {
 			panic("BatchMatMul requires the shapes of tensors are compatible")
 		}
 		b, m, n, k = t.shape[0], t.shape[1], other.shape[2], t.shape[2]
-		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
-			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], k, other.Data[float32]()[i*n*k:(i+1)*n*k], n, result[i*m*n:(i+1)*m*n], n)
-		})
 	} else if transpose1 && !transpose2 {
 		if t.shape[0] != other.shape[0] || t.shape[1] != other.shape[1] {
 			panic("batchMatMul requires the shapes of tensors are compatible")
 		}
 		b, m, n, k = t.shape[0], t.shape[2], other.shape[2], t.shape[1]
-		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
-			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], m, other.Data[float32]()[i*n*k:(i+1)*n*k], n, result[i*m*n:(i+1)*m*n], n)
-		})
 	} else if !transpose1 && transpose2 {
 		if t.shape[0] != other.shape[0] || t.shape[2] != other.shape[2] {
 			panic("batchMatMul requires the shapes of tensors are compatible")
 		}
 		b, m, n, k = t.shape[0], t.shape[1], other.shape[1], t.shape[2]
-		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
-			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], k, other.Data[float32]()[i*n*k:(i+1)*n*k], k, result[i*m*n:(i+1)*m*n], n)
-		})
 	} else {
 		if t.shape[0] != other.shape[0] || t.shape[1] != other.shape[2] {
 			panic("batchMatMul requires the shapes of tensors are compatible")
 		}
 		b, m, n, k = t.shape[0], t.shape[2], other.shape[1], t.shape[1]
-		result = make([]float32, b*m*n)
-		_ = parallel.For(context.Background(), b, jobs, func(i int) {
-			floats.MM(transpose1, transpose2, m, n, k, t.Data[float32]()[i*m*k:(i+1)*m*k], m, other.Data[float32]()[i*n*k:(i+1)*n*k], k, result[i*m*n:(i+1)*m*n], n)
-		})
 	}
+	result := make([]float32, b*m*n)
+	ranges := parallel.SplitRange(b, max(1, jobs))
+	_ = parallel.ForEach(context.Background(), ranges, len(ranges), func(_ int, r parallel.Range) {
+		for i := r.Start; i < r.End; i++ {
+			floats.MM(transpose1, transpose2, m, n, k,
+				t.Data[float32]()[i*m*k:(i+1)*m*k], t.shape[2],
+				other.Data[float32]()[i*n*k:(i+1)*n*k], other.shape[2],
+				result[i*m*n:(i+1)*m*n], n)
+		}
+	})
 	return &Tensor{
 		data:  toBytes(result),
 		shape: []int{b, m, n},
