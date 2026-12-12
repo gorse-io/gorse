@@ -26,9 +26,7 @@ import (
 	"time"
 
 	mapset "github.com/deckarep/golang-set/v2"
-	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/parser"
-	"github.com/expr-lang/expr/vm"
 	"github.com/go-playground/locales/en"
 	ut "github.com/go-playground/universal-translator"
 	"github.com/go-playground/validator/v10"
@@ -340,26 +338,7 @@ type ItemToItemConfig struct {
 	Name   string `mapstructure:"name" json:"name"`
 	Type   string `mapstructure:"type" json:"type" validate:"oneof=embedding tags users auto"`
 	Column string `mapstructure:"column" json:"column" validate:"item_expr"`
-	Score  string `mapstructure:"score" json:"score"`
-}
-
-// CompileScore compiles the optional score expression using the candidate item's type.
-func (config *ItemToItemConfig) CompileScore(item any) (*vm.Program, error) {
-	if config.Score == "" {
-		return nil, nil
-	}
-	return expr.Compile(config.Score, expr.Env(map[string]any{"score": float64(0), "item": item}), expr.AsFloat64(), expr.WarnOnAny())
-}
-
-// scoreValidationItem mirrors data.Item because storage/data imports config.
-type scoreValidationItem struct {
-	ItemId     string
-	IsHidden   bool
-	Categories []string
-	Timestamp  time.Time
-	UpdateAt   time.Time
-	Labels     any
-	Comment    string
+	Score  string `mapstructure:"score" json:"score" validate:"item_expr"`
 }
 
 func (config *ItemToItemConfig) FullName() string {
@@ -931,9 +910,6 @@ func (config *Config) Validate() error {
 			return errors.Errorf("item-to-item recommender %v is duplicated", itemToItem.Name)
 		}
 		itemToItemNames.Add(itemToItem.Name)
-		if _, err := itemToItem.CompileScore(scoreValidationItem{}); err != nil {
-			return errors.Wrapf(err, "invalid score for item-to-item recommender %q", itemToItem.Name)
-		}
 	}
 
 	// Check recommender existence and collaborative enabled
