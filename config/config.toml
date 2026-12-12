@@ -210,6 +210,10 @@ type = "embedding"
 # The column of the item embeddings. Leave blank if type is "users".
 column = "item.Labels.embedding"
 
+# Optional numeric expression using the original score and the candidate item.
+# Leave unset to keep the original score.
+# score = "score / (1 + (now() - item.Timestamp).Hours() / 24)"
+
 [[recommend.user-to-user]]
 
 # The name of the user-to-user recommender.

@@ -105,7 +105,21 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	scores, digest, err := recommender.recommendItemToItem("embedding")(ctx)
 	suite.NoError(err)
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
-	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
+	suite.Require().Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
+
+	cfg.ItemToItem[0].Score = `score + (item.ItemId == "far" ? 2 : 0)`
+	reranked, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+	suite.Require().NoError(err)
+	suite.Require().Len(reranked, 1)
+	suite.Equal("far", reranked[0].Id)
+	suite.InDelta(2+scores[1].Score, reranked[0].Score, 1e-6)
+	suite.Equal([]string{"movie"}, reranked[0].Categories)
+
+	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
+		cfg.ItemToItem[0].Score = score
+		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+		suite.ErrorContains(err, "compile item-to-item score", score)
+	}
 
 	collection := vectors.ItemToItemCollection("tags-vector")
 	suite.NoError(suite.vectorClient.AddCollection(ctx, collection, 0, vectors.Dot, vectors.VectorConfig{}))
@@ -133,6 +147,16 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Require().Len(scores, 1)
 	suite.Equal("near", scores[0].Id)
 	suite.InDelta(2, scores[0].Score, 1e-6)
+
+	cfg.ItemToItem[0].Score = `score * len(item.Categories) + 1`
+	recommender, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, "tags-vector-user", nil)
+	suite.Require().NoError(err)
+	scores, _, err = recommender.recommendItemToItem("tags-vector")(ctx)
+	suite.Require().NoError(err)
+	suite.Require().Len(scores, 1)
+	suite.Equal("near", scores[0].Id)
+	suite.InDelta(3, scores[0].Score, 1e-6)
+
 }
 
 func (suite *RecommenderTestSuite) TestLatest() {
