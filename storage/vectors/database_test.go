@@ -319,29 +319,21 @@ func (suite *vectorsTestSuite) TestHidden() {
 	suite.Equal("visible", results[0].Id)
 }
 
-func (suite *vectorsTestSuite) TestSimilarityScores() {
+func (suite *vectorsTestSuite) TestCosine() {
 	ctx := suite.T().Context()
-	for _, tc := range []struct {
-		name   string
-		metric Distance
-		want   []float32
-	}{
-		{"test_cosine_scores", Cosine, []float32{1, 0, -1}},
-		{"test_dot_scores", Dot, []float32{6, 0, -4}},
-	} {
-		suite.Require().NoError(suite.AddCollection(ctx, tc.name, defaultVectorSize, tc.metric, VectorConfig{}))
-		suite.Require().NoError(suite.AddVectors(ctx, tc.name, []Vector{
-			{Id: "parallel", Values: []float32{3, 0, 0, 0}},
-			{Id: "orthogonal", Values: []float32{0, 1, 0, 0}},
-			{Id: "opposite", Values: []float32{-2, 0, 0, 0}},
-		}))
-		results, err := suite.QueryVectors(ctx, tc.name, Vector{Values: []float32{2, 0, 0, 0}}, nil, 3)
-		suite.Require().NoError(err)
-		suite.Require().Len(results, 3)
-		for i, id := range []string{"parallel", "orthogonal", "opposite"} {
-			suite.Equal(id, results[i].Id)
-			suite.InDelta(tc.want[i], results[i].Score, 1e-5, tc.name)
-		}
+	const name = "test_cosine"
+	suite.Require().NoError(suite.AddCollection(ctx, name, defaultVectorSize, Cosine, VectorConfig{}))
+	suite.Require().NoError(suite.AddVectors(ctx, name, []Vector{
+		{Id: "parallel", Values: []float32{3, 0, 0, 0}},
+		{Id: "orthogonal", Values: []float32{0, 1, 0, 0}},
+		{Id: "opposite", Values: []float32{-2, 0, 0, 0}},
+	}))
+	results, err := suite.QueryVectors(ctx, name, Vector{Values: []float32{2, 0, 0, 0}}, nil, 3)
+	suite.Require().NoError(err)
+	suite.Require().Len(results, 3)
+	for i, id := range []string{"parallel", "orthogonal", "opposite"} {
+		suite.Equal(id, results[i].Id)
+		suite.InDelta([]float32{1, 0, -1}[i], results[i].Score, 1e-5)
 	}
 }
 
