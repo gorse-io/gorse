@@ -355,6 +355,23 @@ func evaluateRanker(cfg *config.Config, train, test *ctr.Dataset, items []data.I
 	scores.Store(model, score)
 }
 
+// unitEmbedding returns an owned unit vector, or nil if cosine is undefined.
+func unitEmbedding(v []float32) []float32 {
+	var sum float64
+	for _, x := range v {
+		sum += float64(x) * float64(x)
+	}
+	if sum == 0 {
+		return nil
+	}
+	scale := 1 / math.Sqrt(sum)
+	unit := make([]float32, len(v))
+	for i, x := range v {
+		unit[i] = float32(float64(x) * scale)
+	}
+	return unit
+}
+
 func EvaluateEmbedding(cfg *config.Config, train, test dataset.CFSplit, embeddingExpr, textExpr string, topK, jobs int, scores *sync.Map) {
 	// Compile expression
 	var embeddingProgram, textProgram *vm.Program
@@ -410,7 +427,7 @@ func EvaluateEmbedding(cfg *config.Config, train, test dataset.CFSplit, embeddin
 				log.Logger().Error("failed to create embeddings", zap.String("item_id", item.ItemId), zap.Error(err))
 				return
 			}
-			embeddings[i] = resp.Data[0].Embedding
+			embeddings[i] = unitEmbedding(resp.Data[0].Embedding)
 			if dimensions.Load() == 0 {
 				dimensions.Store(int64(len(resp.Data[0].Embedding)))
 			}
@@ -423,7 +440,7 @@ func EvaluateEmbedding(cfg *config.Config, train, test dataset.CFSplit, embeddin
 			})
 			if err == nil {
 				if e, ok := result.([]float32); ok {
-					embeddings[i] = e
+					embeddings[i] = unitEmbedding(e)
 					if dim := dimensions.Swap(int64(len(e))); dim == 0 {
 						dimensions.Store(int64(len(e)))
 					} else if dim != int64(len(e)) {
@@ -465,18 +482,18 @@ func EvaluateEmbedding(cfg *config.Config, train, test dataset.CFSplit, embeddin
 			if candidateEmbedding == nil {
 				continue
 			}
-			var totalDistance float32
+			var totalSimilarity float32
 			var validShots int
 			for _, shotIdx := range feedback {
 				shotEmbedding := embeddings[shotIdx]
 				if shotEmbedding == nil {
 					continue
 				}
-				totalDistance -= floats.Euclidean(candidateEmbedding, shotEmbedding)
+				totalSimilarity += floats.Dot(candidateEmbedding, shotEmbedding)
 				validShots++
 			}
 			if validShots > 0 {
-				h.Push(candidateIdx, totalDistance)
+				h.Push(candidateIdx, totalSimilarity)
 			}
 		}
 

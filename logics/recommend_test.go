@@ -71,20 +71,20 @@ func (suite *RecommenderTestSuite) TearDownSuite() {
 
 func (suite *RecommenderTestSuite) TestItemToItem() {
 	ctx := suite.T().Context()
-	err := suite.vectorClient.AddCollection(ctx, vectors.ItemToItemCollection("embedding"), 2, vectors.Euclidean, vectors.VectorConfig{})
+	err := suite.vectorClient.AddCollection(ctx, vectors.ItemToItemCollection("embedding"), 2, vectors.Cosine, vectors.VectorConfig{})
 	suite.NoError(err)
 	now := time.Unix(0, 0)
 	err = suite.dataClient.BatchInsertItems(ctx, []data.Item{
-		{ItemId: "source", Labels: map[string]any{"embedding": []float32{0, 0}}, Timestamp: now},
+		{ItemId: "source", Labels: map[string]any{"embedding": []float32{1, 0}}, Timestamp: now},
 		{ItemId: "near", Labels: map[string]any{"embedding": []float32{0.1, 0}}, Timestamp: now, Categories: []string{"movie"}},
-		{ItemId: "far", Labels: map[string]any{"embedding": []float32{10, 0}}, Timestamp: now, Categories: []string{"movie"}},
+		{ItemId: "far", Labels: map[string]any{"embedding": []float32{0, 10}}, Timestamp: now, Categories: []string{"movie"}},
 		{ItemId: "hidden", Labels: map[string]any{"embedding": []float32{0.05, 0}}, Timestamp: now, Categories: []string{"movie"}, IsHidden: true},
 	})
 	suite.NoError(err)
 	err = suite.vectorClient.AddVectors(ctx, vectors.ItemToItemCollection("embedding"), []vectors.Vector{
-		{Id: "source", Values: []float32{10, 0}, Timestamp: now},
+		{Id: "source", Values: []float32{0, 10}, Timestamp: now},
 		{Id: "near", Values: []float32{0.1, 0}, Categories: []string{"movie"}, Timestamp: now},
-		{Id: "far", Values: []float32{10, 0}, Categories: []string{"movie"}, Timestamp: now},
+		{Id: "far", Values: []float32{0, 10}, Categories: []string{"movie"}, Timestamp: now},
 		{Id: "hidden", Values: []float32{0.05, 0}, Categories: []string{"movie"}, IsHidden: true, Timestamp: now},
 	})
 	suite.NoError(err)
@@ -357,13 +357,13 @@ func (suite *RecommenderTestSuite) TestUserToUser() {
 	suite.NoError(err)
 
 	suite.Require().NoError(suite.dataClient.BatchInsertUsers(suite.T().Context(), []data.User{
-		{UserId: "user_1", Labels: map[string]any{"embedding": []float32{0, 0}}},
+		{UserId: "user_1", Labels: map[string]any{"embedding": []float32{1, 0}}},
 	}))
 	userToUserConfig := config.UserToUserConfig{Name: "test", Type: "embedding", Column: "user.Labels.embedding"}
-	err = suite.vectorClient.AddCollection(suite.T().Context(), vectors.UserToUserCollection("test"), 2, vectors.Euclidean, vectors.VectorConfig{})
+	err = suite.vectorClient.AddCollection(suite.T().Context(), vectors.UserToUserCollection("test"), 2, vectors.Cosine, vectors.VectorConfig{})
 	suite.NoError(err)
 	err = suite.vectorClient.AddVectors(suite.T().Context(), vectors.UserToUserCollection("test"), []vectors.Vector{
-		{Id: "user_1", Values: []float32{10, 0}},
+		{Id: "user_1", Values: []float32{0, 10}},
 		{Id: "user_2", Values: []float32{1, 0}},
 	})
 	suite.NoError(err)
@@ -382,8 +382,8 @@ func (suite *RecommenderTestSuite) TestUserToUser() {
 	suite.NoError(err)
 	suite.Equal(userToUserConfig.Hash(&recommendConfig), digest)
 	suite.ElementsMatch([]cache.Score{
-		{Id: "item_20", Score: 0.5},
-		{Id: "item_21", Score: 0.5},
+		{Id: "item_20", Score: 1},
+		{Id: "item_21", Score: 1},
 	}, scores)
 }
 

@@ -34,21 +34,21 @@ func (suite *UserToUserTestSuite) TestQueryUserToUserEmbeddingScores() {
 	ctx := t.Context()
 	cfg := config.UserToUserConfig{Name: "embedding", Type: "embedding", Column: "user.Labels.embedding"}
 	collection := vectors.UserToUserCollection(cfg.Name)
-	require.NoError(t, suite.vectorClient.AddCollection(ctx, collection, 1, vectors.Euclidean, vectors.VectorConfig{}))
+	require.NoError(t, suite.vectorClient.AddCollection(ctx, collection, 2, vectors.Cosine, vectors.VectorConfig{}))
 	require.NoError(t, suite.vectorClient.AddVectors(ctx, collection, []vectors.Vector{
-		{Id: "query", Values: []float32{0}},
-		{Id: "identical", Values: []float32{0}},
-		{Id: "near", Values: []float32{0.5}},
-		{Id: "unit", Values: []float32{1}},
-		{Id: "far", Values: []float32{2}},
+		{Id: "query", Values: []float32{1, 0}},
+		{Id: "parallel", Values: []float32{10, 0}},
+		{Id: "angled", Values: []float32{3, 4}},
+		{Id: "orthogonal", Values: []float32{0, 1}},
+		{Id: "opposite", Values: []float32{-1, 0}},
 	}))
-	require.NoError(t, suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: "query", Labels: map[string]any{"embedding": []float32{0}}}}))
+	require.NoError(t, suite.DataClient.BatchInsertUsers(ctx, []data.User{{UserId: "query", Labels: map[string]any{"embedding": []float32{1, 0}}}}))
 	scores, err := QueryUserToUser(ctx, suite.DataClient, suite.vectorClient, cfg, "query", 4)
 	require.NoError(t, err)
 	require.Len(t, scores, 4)
-	for i, id := range []string{"identical", "near", "unit", "far"} {
+	for i, id := range []string{"parallel", "angled", "orthogonal", "opposite"} {
 		require.Equal(t, id, scores[i].Id)
-		require.InDelta(t, []float64{1, 2.0 / 3, 0.5, 1.0 / 3}[i], scores[i].Score, 1e-6)
+		require.InDelta(t, []float64{1, 0.6, 0, -1}[i], scores[i].Score, 1e-6)
 	}
 }
 
@@ -77,7 +77,7 @@ func (suite *UserToUserTestSuite) TearDownTest() {
 func (suite *UserToUserTestSuite) TestEmbedding() {
 	ctx := suite.T().Context()
 	suite.Require().NoError(suite.DataClient.BatchInsertUsers(ctx, []data.User{
-		{UserId: "source", Labels: map[string]any{"description": []float32{0, 0, 0}}},
+		{UserId: "source", Labels: map[string]any{"description": []float32{1, 0}}},
 	}))
 	timestamp := time.Now()
 	opts := &UserToUserOptions{Context: ctx, VectorClient: suite.vectorClient}
@@ -89,7 +89,7 @@ func (suite *UserToUserTestSuite) TestEmbedding() {
 		suite.NoError(user2user.Add(&data.User{
 			UserId: strconv.Itoa(i),
 			Labels: map[string]any{
-				"description": []float32{0.1 * float32(i), 0.2 * float32(i), 0.3 * float32(i)},
+				"description": []float32{1, float32(i)},
 			},
 		}, nil))
 	}

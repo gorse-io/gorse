@@ -26,7 +26,6 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
-	"github.com/gorse-io/gorse/common/mock"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
@@ -1130,7 +1129,7 @@ func (suite *ServerTestSuite) TestSearchItems() {
 func (suite *ServerTestSuite) TestSearchEmbedding() {
 	t := suite.T()
 	const query = "semantic query 推荐系统"
-	embedding := mock.Hash(query)
+	embedding := []float32{1, 0}
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		suite.Equal(http.MethodPost, r.Method)
 		suite.Equal("/v1/embeddings", r.URL.Path)
@@ -1163,12 +1162,11 @@ func (suite *ServerTestSuite) TestSearchEmbedding() {
 		{ItemId: "hidden", IsHidden: true},
 	}
 	suite.Require().NoError(suite.DataClient.BatchInsertItems(t.Context(), items))
-	far := append([]float32(nil), embedding...)
-	near := append([]float32(nil), embedding...)
-	far[0] += 100
-	near[0] += 10
+	// The aligned item is farther away in Euclidean distance.
+	far := []float32{-1, 0}
+	near := []float32{8, 0}
 	collection := vectors.ItemToItemCollection("semantic")
-	suite.Require().NoError(suite.VectorClient.AddCollection(t.Context(), collection, len(embedding), vectors.Euclidean, vectors.VectorConfig{}))
+	suite.Require().NoError(suite.VectorClient.AddCollection(t.Context(), collection, len(embedding), vectors.Cosine, vectors.VectorConfig{}))
 	suite.Require().NoError(suite.VectorClient.AddVectors(t.Context(), collection, []vectors.Vector{
 		{Id: items[0].ItemId, Values: far},
 		{Id: items[1].ItemId, Values: near},
@@ -1345,24 +1343,24 @@ func (suite *ServerTestSuite) TestItemToItem() {
 	now := time.Unix(0, 0)
 	suite.Config.Recommend.ItemToItem = []config.ItemToItemConfig{{Name: "default", Type: "embedding", Column: "item.Labels.embedding"}}
 	suite.NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{
-		{ItemId: "source", Labels: map[string]any{"embedding": []float32{0, 0}}, Timestamp: now},
-		{ItemId: "near", Labels: map[string]any{"embedding": []float32{0.1, 0}}, Categories: []string{"movie", "drama"}, Timestamp: now},
-		{ItemId: "far", Labels: map[string]any{"embedding": []float32{10, 0}}, Categories: []string{"movie"}, Timestamp: now},
-		{ItemId: "hidden", Labels: map[string]any{"embedding": []float32{0.05, 0}}, Categories: []string{"movie"}, IsHidden: true, Timestamp: now},
+		{ItemId: "source", Labels: map[string]any{"embedding": []float32{1, 0}}, Timestamp: now},
+		{ItemId: "near", Labels: map[string]any{"embedding": []float32{8, 0}}, Categories: []string{"movie", "drama"}, Timestamp: now},
+		{ItemId: "far", Labels: map[string]any{"embedding": []float32{-1, 0}}, Categories: []string{"movie"}, Timestamp: now},
+		{ItemId: "hidden", Labels: map[string]any{"embedding": []float32{1, 0}}, Categories: []string{"movie"}, IsHidden: true, Timestamp: now},
 	}))
-	suite.NoError(suite.VectorClient.AddCollection(ctx, vectors.ItemToItemCollection("default"), 2, vectors.Euclidean, vectors.VectorConfig{}))
+	suite.NoError(suite.VectorClient.AddCollection(ctx, vectors.ItemToItemCollection("default"), 2, vectors.Cosine, vectors.VectorConfig{}))
 	suite.NoError(suite.VectorClient.AddVectors(ctx, vectors.ItemToItemCollection("default"), []vectors.Vector{
-		{Id: "near", Values: []float32{0.1, 0}, Categories: []string{"movie", "drama"}, Timestamp: now},
-		{Id: "far", Values: []float32{10, 0}, Categories: []string{"movie"}, Timestamp: now},
-		{Id: "hidden", Values: []float32{0.05, 0}, Categories: []string{"movie"}, IsHidden: true, Timestamp: now},
+		{Id: "near", Values: []float32{8, 0}, Categories: []string{"movie", "drama"}, Timestamp: now},
+		{Id: "far", Values: []float32{-1, 0}, Categories: []string{"movie"}, Timestamp: now},
+		{Id: "hidden", Values: []float32{1, 0}, Categories: []string{"movie"}, IsHidden: true, Timestamp: now},
 	}))
 
 	expected := suite.marshal([]cache.Score{
-		{Id: "near", Score: 0.9091110864498946, Categories: []string{"movie", "drama"}},
-		{Id: "far", Score: 1.0 / 11, Categories: []string{"movie"}},
+		{Id: "near", Score: 1, Categories: []string{"movie", "drama"}},
+		{Id: "far", Score: -1, Categories: []string{"movie"}},
 	})
 	expectedAllCategories := suite.marshal([]cache.Score{
-		{Id: "near", Score: 0.9091110864498946, Categories: []string{"movie", "drama"}},
+		{Id: "near", Score: 1, Categories: []string{"movie", "drama"}},
 	})
 	apitest.New().Handler(suite.handler).Get("/api/item/"+"source"+"/neighbors").
 		Query("category", "movie").Header("X-API-Key", apiKey).

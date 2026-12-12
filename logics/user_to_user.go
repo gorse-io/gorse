@@ -82,23 +82,16 @@ func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	distance := vectors.Dot
-	if userToUserConfig.Type == "embedding" {
-		distance = vectors.Euclidean
-	}
 	scoreScale := 1.0
 	if userToUserConfig.Type == "auto" {
 		scoreScale = .5
 	}
 	scores := make([]cache.Score, 0, min(n, len(neighbors)))
 	for _, neighbor := range neighbors {
-		if neighbor.Id == userId || distance == vectors.Dot && neighbor.Score <= 0 {
+		if neighbor.Id == userId || userToUserConfig.Type != "embedding" && neighbor.Score <= 0 {
 			continue
 		}
 		score := float64(neighbor.Score) * scoreScale
-		if distance == vectors.Euclidean {
-			score = 1 / (1 + score)
-		}
 		scores = append(scores, cache.Score{Id: neighbor.Id, Score: score})
 		if len(scores) == n {
 			break
@@ -135,7 +128,7 @@ func NewUserToUser(cfg config.UserToUserConfig, scanTime time.Time, opts *UserTo
 }
 
 func newUserToUserVectorWriter(cfg config.UserToUserConfig, scanTime, lastUpdateAt time.Time, opts *UserToUserOptions, sparse bool) *VectorWriter {
-	distance := vectors.Euclidean
+	distance := vectors.Cosine
 	if sparse {
 		distance = vectors.Dot
 	}

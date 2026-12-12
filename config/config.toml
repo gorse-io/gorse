@@ -202,7 +202,7 @@ filter = "(now() - item.Timestamp).Hours() < 168"
 name = "neighbors"
 
 # The type of the item-to-item recommender. There are three types:
-#   embedding: recommend by Euclidean distance of embeddings.
+#   embedding: recommend by cosine similarity of embeddings.
 #   tags: recommend by number of common tags.
 #   users: recommend by number of common users.
 type = "embedding"
@@ -216,7 +216,7 @@ column = "item.Labels.embedding"
 name = "neighbors"
 
 # The type of the user-to-user recommender. There are three types:
-#   embedding: recommend by Euclidean distance of embeddings.
+#   embedding: recommend by cosine similarity of embeddings.
 #   tags: recommend by number of common tags.
 #   items: recommend by number of common items.
 type = "items"

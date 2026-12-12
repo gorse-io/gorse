@@ -83,23 +83,16 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	distance := vectors.Dot
-	if itemToItemConfig.Type == "embedding" {
-		distance = vectors.Euclidean
-	}
 	scoreScale := 1.0
 	if itemToItemConfig.Type == "auto" {
 		scoreScale = .5
 	}
 	scores := make([]cache.Score, 0, min(n, len(neighbors)))
 	for _, neighbor := range neighbors {
-		if neighbor.Id == itemId || distance == vectors.Dot && neighbor.Score <= 0 {
+		if neighbor.Id == itemId || itemToItemConfig.Type != "embedding" && neighbor.Score <= 0 {
 			continue
 		}
 		score := float64(neighbor.Score) * scoreScale
-		if distance == vectors.Euclidean {
-			score = 1 / (1 + score)
-		}
 		scores = append(scores, cache.Score{Id: neighbor.Id, Score: score, Categories: neighbor.Categories})
 		if len(scores) == n {
 			break
@@ -136,7 +129,7 @@ func NewItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemTo
 }
 
 func newItemToItemVectorWriter(cfg config.ItemToItemConfig, scanTime, lastUpdateAt time.Time, opts *ItemToItemOptions, sparse bool) *VectorWriter {
-	distance := vectors.Euclidean
+	distance := vectors.Cosine
 	if sparse {
 		distance = vectors.Dot
 	}
