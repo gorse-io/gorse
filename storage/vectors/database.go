@@ -142,7 +142,8 @@ func Float16Values(values []byte) []uint16 {
 
 // ScoredVector is a query result. For Euclidean collections, Score is the
 // Euclidean distance (not squared), and smaller is nearer.
-// For dot product and cosine, higher scores indicate greater similarity.
+// For Dot, Score is the inner product; for Cosine, it is the cosine similarity.
+// In both cases, larger scores indicate greater similarity.
 type ScoredVector struct {
 	Vector
 	Score float32

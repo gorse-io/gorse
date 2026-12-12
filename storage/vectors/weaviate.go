@@ -488,9 +488,12 @@ func (db *Weaviate) QueryVectors(ctx context.Context, collection string, q Vecto
 		}
 		additional := m["_additional"].(map[string]any)
 		distance := additional["distance"].(float64)
-		if info.Distance == Euclidean {
+		switch info.Distance {
+		case Euclidean:
 			distance = math.Sqrt(distance)
-		} else {
+		case Cosine:
+			distance = 1 - distance
+		case Dot:
 			distance = -distance
 		}
 		results = append(results, ScoredVector{
