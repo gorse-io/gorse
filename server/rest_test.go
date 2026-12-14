@@ -1779,6 +1779,24 @@ func (suite *ServerTestSuite) TestGetRecommendsCategoryCap() {
 	check("?category=a&n=2", `["ab","a"]`)
 	suite.Config.Recommend.CategoryCap = 2
 	check("?n=3", `["ab","a","b"]`)
+
+	suite.Config.Recommend.CategoryCap = 1
+	suite.Config.Recommend.External = []config.ExternalConfig{{Name: "broken", Script: `throw new Error("unavailable")`}}
+	suite.Config.Recommend.Fallback.Recommenders = []string{"external/broken"}
+	check("?n=4", `["ab","c","other","a"]`)
+	suite.Config.Recommend.Fallback.Recommenders = []string{"external/broken", "latest"}
+	check("?n=4", `["ab","c","other","fallback"]`)
+
+	// Cached scores still include an item that was hidden and one that changed categories.
+	suite.Require().NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{
+		{ItemId: "hidden", Categories: []string{"a"}, IsHidden: true},
+		{ItemId: "moved", Categories: []string{"d"}},
+	}))
+	suite.Require().NoError(suite.CacheClient.AddScores(ctx, cache.Recommend, "0", []cache.Score{
+		{Id: "hidden", Score: 7, Categories: []string{"a"}},
+		{Id: "moved", Score: 6, Categories: []string{"a"}},
+	}))
+	check("?category=a&n=2", `["ab","a"]`)
 }
 
 func (suite *ServerTestSuite) TestGetRecommendsMultiCategories() {

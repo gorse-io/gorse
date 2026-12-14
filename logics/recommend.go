@@ -144,11 +144,15 @@ func (r *Recommender) recommendWithCategoryCap(ctx context.Context, ranked []cac
 	counts := make(map[string]int)
 	atCap := func(category string) bool { return counts[category] >= r.config.CategoryCap }
 	var selected, skipped []cache.Score
+	canBackfill := func() bool { return len(selected)+len(skipped) >= limit && ctx.Err() == nil }
 	for i := 0; ; i++ {
 		// External recommenders may return only IDs and non-personalized scores may omit categories.
 		for batch := range slices.Chunk(ranked, max(1, r.config.CacheSize)) {
 			items, err := r.dataClient.BatchGetItems(ctx, cache.ConvertDocumentsToValues(batch), data.GetOptions{})
 			if err != nil {
+				if canBackfill() {
+					break
+				}
 				return nil, errors.WithStack(err)
 			}
 			byID := lo.KeyBy(items, func(item data.Item) string { return item.ItemId })
@@ -158,6 +162,9 @@ func (r *Recommender) recommendWithCategoryCap(ctx context.Context, ranked []cac
 				}
 				categories := score.Categories
 				if item, ok := byID[score.Id]; ok {
+					if item.IsHidden || !lo.Every(item.Categories, r.categories) {
+						continue
+					}
 					categories = item.Categories
 				}
 				categories = lo.Compact(categories)
@@ -174,12 +181,13 @@ func (r *Recommender) recommendWithCategoryCap(ctx context.Context, ranked []cac
 				}
 			}
 		}
-		if i == len(names) {
+		// All matches share the requested categories, so another source cannot improve the mix.
+		if i == len(names) || (len(r.categories) > 0 && canBackfill()) {
 			return append(selected, skipped[:min(limit-len(selected), len(skipped))]...), nil
 		}
 		var err error
 		ranked, _, err = r.RecommendSequential(ctx, nil, 0, names[i])
-		if err != nil {
+		if err != nil && !canBackfill() {
 			return nil, err
 		}
 	}
