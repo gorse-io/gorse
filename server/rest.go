@@ -60,6 +60,19 @@ const (
 	apiDocsPath          = "/apidocs/"
 )
 
+func init() {
+	restful.RegisterEntityAccessor(restful.MIME_JSON, jsonAccessor{restful.NewEntityAccessorJSON(restful.MIME_JSON)})
+}
+
+// Keep go-restful's JSON writer but decode numbers in labels as float64.
+type jsonAccessor struct {
+	restful.EntityReaderWriter
+}
+
+func (jsonAccessor) Read(req *restful.Request, v any) error {
+	return json.NewDecoder(req.Request.Body).Decode(v)
+}
+
 // RestServer implements a REST-ful API server.
 type RestServer struct {
 	Config       *config.Config

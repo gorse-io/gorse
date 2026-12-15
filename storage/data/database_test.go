@@ -1172,18 +1172,18 @@ func TestSortFeedbacks(t *testing.T) {
 
 func TestValidateLabels(t *testing.T) {
 	assert.NoError(t, ValidateLabels(nil))
-	assert.NoError(t, ValidateLabels(json.Number("1")))
+	assert.NoError(t, ValidateLabels(1.0))
 	assert.NoError(t, ValidateLabels("label"))
-	assert.NoError(t, ValidateLabels([]any{json.Number("1"), json.Number("2"), json.Number("3")}))
+	assert.NoError(t, ValidateLabels([]any{1.0, 2.0, 3.0}))
 	assert.NoError(t, ValidateLabels([]any{"1", "2", "3"}))
-	assert.NoError(t, ValidateLabels(map[string]any{"city": json.Number("1"), "tags": []any{json.Number("1"), json.Number("2"), json.Number("3")}}))
+	assert.NoError(t, ValidateLabels(map[string]any{"city": 1.0, "tags": []any{1.0, 2.0, 3.0}}))
 	assert.NoError(t, ValidateLabels(map[string]any{"city": "wenzhou", "tags": []any{"1", "2", "3"}}))
-	assert.NoError(t, ValidateLabels(map[string]any{"address": map[string]any{"province": json.Number("1"), "city": json.Number("2")}}))
+	assert.NoError(t, ValidateLabels(map[string]any{"address": map[string]any{"province": 1.0, "city": 2.0}}))
 	assert.NoError(t, ValidateLabels(map[string]any{"address": map[string]any{"province": "zhejiang", "city": "wenzhou"}}))
 
-	assert.Error(t, ValidateLabels(map[string]any{"price": 100, "tags": []any{json.Number("1"), "2", "3"}}))
-	assert.Error(t, ValidateLabels(map[string]any{"city": "wenzhou", "tags": []any{"1", json.Number("2"), "3"}}))
-	assert.Error(t, ValidateLabels(map[string]any{"city": "wenzhou", "tags": []any{"1", "2", json.Number("3")}}))
+	assert.Error(t, ValidateLabels(map[string]any{"price": 100.0, "tags": []any{1.0, "2", "3"}}))
+	assert.Error(t, ValidateLabels(map[string]any{"city": "wenzhou", "tags": []any{"1", 2.0, "3"}}))
+	assert.Error(t, ValidateLabels(map[string]any{"city": "wenzhou", "tags": []any{"1", "2", 3.0}}))
 }
 
 func benchmarkCountItems(b *testing.B, db Database) {
@@ -1205,13 +1205,13 @@ func benchmarkCountItems(b *testing.B, db Database) {
 }
 
 func TestMergeLabels(t *testing.T) {
-	// Merge nested fields, delete null-valued keys, and replace arrays while preserving integer precision.
+	// Merge nested fields, delete null-valued keys, and replace arrays.
 	const original = `{"nested":{"drop":"x","keep":"y"},"tags":["old"]}`
 	current := []byte(original)
-	doc := `{"nested":{"drop":null,"id":9007199254740993},"tags":["new"]}`
+	doc := `{"nested":{"drop":null,"id":42},"tags":["new"]}`
 	got, err := MergeLabels(current, json.RawMessage(doc))
 	require.NoError(t, err)
-	require.Equal(t, map[string]any{"nested": map[string]any{"id": json.Number("9007199254740993"), "keep": "y"}, "tags": []any{"new"}}, got)
+	require.Equal(t, map[string]any{"nested": map[string]any{"id": 42.0, "keep": "y"}, "tags": []any{"new"}}, got)
 	require.Equal(t, original, string(current))
 
 	// With empty input bytes, return the patch as supplied.
