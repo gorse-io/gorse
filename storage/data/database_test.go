@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"testing"
@@ -1173,6 +1174,12 @@ func TestSortFeedbacks(t *testing.T) {
 func TestValidateLabels(t *testing.T) {
 	assert.NoError(t, ValidateLabels(nil))
 	assert.NoError(t, ValidateLabels(1.0))
+	assert.NoError(t, ValidateLabels(int64(-2)))
+	assert.NoError(t, ValidateLabels(uint64(3)))
+	assert.NoError(t, ValidateLabels([]any{int64(-2), uint64(3), 0.5}))
+	assert.Error(t, ValidateLabels([]any{int64(-2), "3"}))
+	assert.Error(t, ValidateLabels([]any{1.0, math.NaN()}))
+	assert.Error(t, ValidateLabels(math.Inf(1)))
 	assert.NoError(t, ValidateLabels("label"))
 	assert.NoError(t, ValidateLabels([]any{1.0, 2.0, 3.0}))
 	assert.NoError(t, ValidateLabels([]any{"1", "2", "3"}))

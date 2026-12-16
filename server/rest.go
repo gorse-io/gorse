@@ -15,12 +15,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/pprof"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -45,6 +48,8 @@ import (
 	"github.com/samber/lo"
 	"github.com/sashabaranov/go-openai"
 	"github.com/swaggest/swgui/v5emb"
+	"github.com/vmihailenco/msgpack/v5"
+	"github.com/vmihailenco/msgpack/v5/msgpcode"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/emicklei/go-restful/otelrestful"
 	"go.uber.org/zap"
 )
@@ -58,10 +63,46 @@ const (
 	MeasurementsAPITag   = "measurements"
 	DetractedAPITag      = "deprecated"
 	apiDocsPath          = "/apidocs/"
+
+	mimeMsgpack  = "application/msgpack"
+	mimeXMsgpack = "application/x-msgpack"
 )
 
 func init() {
 	restful.RegisterEntityAccessor(restful.MIME_JSON, jsonAccessor{restful.NewEntityAccessorJSON(restful.MIME_JSON)})
+
+	// REST timestamps use RFC3339 text rather than MessagePack extensions.
+	msgpack.Register(time.Time{}, func(enc *msgpack.Encoder, v reflect.Value) error {
+		text, err := v.Interface().(time.Time).MarshalText()
+		if err != nil {
+			return err
+		}
+		return enc.EncodeString(string(text))
+	}, func(dec *msgpack.Decoder, v reflect.Value) error {
+		text, err := dec.DecodeString()
+		if err != nil {
+			return err
+		}
+		return v.Addr().Interface().(*time.Time).UnmarshalText([]byte(text))
+	})
+	// DecodeFloat64 in msgpack v5.4.1 casts uint64 through int64, flipping large values negative.
+	msgpack.Register(float64(0), nil, func(dec *msgpack.Decoder, v reflect.Value) error {
+		code, err := dec.PeekCode()
+		if err != nil {
+			return err
+		}
+		if code == msgpcode.Uint64 {
+			n, err := dec.DecodeUint64()
+			v.SetFloat(float64(n))
+			return err
+		}
+		n, err := dec.DecodeFloat64()
+		v.SetFloat(n)
+		return err
+	})
+	for _, mime := range []string{mimeMsgpack, mimeXMsgpack} {
+		restful.RegisterEntityAccessor(mime, msgpackAccessor(mime))
+	}
 }
 
 // Keep go-restful's JSON writer but decode numbers in labels as float64.
@@ -71,6 +112,73 @@ type jsonAccessor struct {
 
 func (jsonAccessor) Read(req *restful.Request, v any) error {
 	return json.NewDecoder(req.Request.Body).Decode(v)
+}
+
+type msgpackAccessor string
+
+// Check the wire structure before the decoder allocates slices from untrusted lengths.
+func checkMsgpackValue(dec *msgpack.Decoder, depth int) error {
+	if depth > 128 {
+		return errors.New("MessagePack nesting too deep")
+	}
+	code, err := dec.PeekCode()
+	if err != nil {
+		return err
+	}
+	var n int
+	switch {
+	case msgpcode.IsFixedArray(code), code == msgpcode.Array16, code == msgpcode.Array32:
+		n, err = dec.DecodeArrayLen()
+	case msgpcode.IsFixedMap(code), code == msgpcode.Map16, code == msgpcode.Map32:
+		n, err = dec.DecodeMapLen()
+		n *= 2
+	default:
+		return dec.Skip()
+	}
+	if err != nil {
+		return err
+	}
+	for range n {
+		if err := checkMsgpackValue(dec, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (msgpackAccessor) Read(req *restful.Request, dst any) error {
+	var body bytes.Buffer
+	dec := msgpack.NewDecoder(io.TeeReader(req.Request.Body, &body))
+	if err := checkMsgpackValue(dec, 0); err != nil {
+		return err
+	}
+	if _, err := dec.PeekCode(); err != io.EOF {
+		if err != nil {
+			return err
+		}
+		return errors.New("expected one MessagePack entity")
+	}
+	dec.Reset(&body)
+	dec.SetCustomStructTag("json")
+	dec.UseLooseInterfaceDecoding(true)
+	return dec.Decode(dst)
+}
+
+func (mime msgpackAccessor) Write(resp *restful.Response, status int, v any) error {
+	if v == nil {
+		resp.WriteHeader(status)
+		return nil
+	}
+	var body bytes.Buffer
+	enc := msgpack.NewEncoder(&body)
+	enc.SetCustomStructTag("json")
+	if err := enc.EncodeValue(reflect.ValueOf(v)); err != nil {
+		return err
+	}
+	resp.Header().Set("Content-Type", string(mime))
+	resp.WriteHeader(status)
+	_, err := resp.Write(body.Bytes())
+	return err
 }
 
 // RestServer implements a REST-ful API server.
@@ -1955,6 +2063,9 @@ type Feedback struct {
 }
 
 func (f Feedback) ToDataFeedback() (data.Feedback, error) {
+	if math.IsNaN(f.Value) || math.IsInf(f.Value, 0) {
+		return data.Feedback{}, errors.New("feedback value must be finite")
+	}
 	var feedback data.Feedback
 	feedback.FeedbackKey = f.FeedbackKey
 	feedback.Value = f.Value

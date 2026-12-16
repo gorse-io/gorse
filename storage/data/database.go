@@ -17,6 +17,7 @@ package data
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"reflect"
 	"sort"
 	"strings"
@@ -24,54 +25,50 @@ import (
 
 	jsonpatch "github.com/evanphx/json-patch/v5"
 	"github.com/gorse-io/gorse/common/expression"
-	"github.com/gorse-io/gorse/common/jsonutil"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 )
 
-// ValidateLabels checks if labels are valid. Labels are valid if consists of:
-// - []string			slice of strings
-// - []float64			slice of numbers
-// - map[string]any		map of strings to valid labels or float64
-func ValidateLabels(o any) error {
-	if o == nil {
-		return nil
+func isLabelNumber(v any) bool {
+	switch n := v.(type) {
+	case int64, uint64:
+		return true
+	case float64:
+		return !math.IsNaN(n) && !math.IsInf(n, 0)
 	}
+	return false
+}
+
+// ValidateLabels accepts strings, finite numbers, homogeneous string or numeric
+// arrays, and nested objects. Numeric arrays may mix integers and floats.
+func ValidateLabels(o any) error {
 	switch labels := o.(type) {
-	case []any: // must be []string or []float64
+	case nil, string:
+		return nil
+	case []any:
 		if len(labels) == 0 {
 			return nil
 		}
-		switch labels[0].(type) {
-		case string:
-			for _, val := range labels {
-				if _, ok := val.(string); !ok {
-					return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
-				}
+		_, stringsOnly := labels[0].(string)
+		for _, val := range labels {
+			_, isString := val.(string)
+			if isString != stringsOnly || (!isString && !isLabelNumber(val)) {
+				return errors.Errorf("unsupported labels: %v", labels)
 			}
-		case float64:
-			for _, val := range labels {
-				if _, ok := val.(float64); !ok {
-					return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
-				}
-			}
-		default:
-			return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
 		}
-		return nil
 	case map[string]any:
 		for _, val := range labels {
 			if err := ValidateLabels(val); err != nil {
 				return err
 			}
 		}
-		return nil
-	case string, float64:
-		return nil
 	default:
-		return errors.Errorf("unsupported type in labels: %v", reflect.TypeOf(labels))
+		if !isLabelNumber(o) {
+			return errors.Errorf("unsupported type in labels: %v", reflect.TypeOf(o))
+		}
 	}
+	return nil
 }
 
 func MergeLabels(current []byte, delta any) (any, error) {

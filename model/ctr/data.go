@@ -73,6 +73,10 @@ func convertLabels(result []Label, prefix string, o any) []Label {
 			Name:  prefix + labels,
 			Value: 1,
 		})
+	case int64:
+		result = append(result, Label{Name: prefix, Value: float32(labels)})
+	case uint64:
+		result = append(result, Label{Name: prefix, Value: float32(labels)})
 	case float64:
 		result = append(result, Label{
 			Name:  prefix,
@@ -126,6 +130,10 @@ func convertEmbeddings(result []Embedding, prefix string, o any) []Embedding {
 			case float32:
 				value = append(value, v)
 			case int:
+				value = append(value, float32(v))
+			case int64:
+				value = append(value, float32(v))
+			case uint64:
 				value = append(value, float32(v))
 			default:
 				return result
