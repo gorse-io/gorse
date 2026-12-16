@@ -64,6 +64,8 @@ func TestConvertLabels(t *testing.T) {
 	}, features)
 
 	// numerical features
+	assert.Equal(t, []Label{{Value: -2}}, ConvertLabels(int64(-2)))
+	assert.Equal(t, []Label{{Value: 3}}, ConvertLabels(uint64(3)))
 	features = ConvertLabels(1.0)
 	assert.Equal(t, []Label{{Name: "", Value: 1}}, features)
 	features = ConvertLabels(map[string]any{"city": "wenzhou", "tags": 0.5})
@@ -80,6 +82,7 @@ func TestConvertLabels(t *testing.T) {
 }
 
 func TestConvertEmbeddings(t *testing.T) {
+	assert.Equal(t, ConvertEmbeddings([]float32{-2, 3, 0.5}), ConvertEmbeddings([]any{int64(-2), uint64(3), 0.5}))
 	embeddings := ConvertEmbeddings(nil)
 	assert.Nil(t, embeddings)
 
