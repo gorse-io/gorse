@@ -202,6 +202,58 @@ func (x *LatentFactor) GetData() []float32 {
 	return nil
 }
 
+type ReadBloomFilter struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CutoffTime    int64                  `protobuf:"varint,1,opt,name=cutoff_time,json=cutoffTime,proto3" json:"cutoff_time,omitempty"` // Feedback query cutoff in Unix milliseconds.
+	Filter        []byte                 `protobuf:"bytes,2,opt,name=filter,proto3" json:"filter,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadBloomFilter) Reset() {
+	*x = ReadBloomFilter{}
+	mi := &file_encoding_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadBloomFilter) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadBloomFilter) ProtoMessage() {}
+
+func (x *ReadBloomFilter) ProtoReflect() protoreflect.Message {
+	mi := &file_encoding_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadBloomFilter.ProtoReflect.Descriptor instead.
+func (*ReadBloomFilter) Descriptor() ([]byte, []int) {
+	return file_encoding_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *ReadBloomFilter) GetCutoffTime() int64 {
+	if x != nil {
+		return x.CutoffTime
+	}
+	return 0
+}
+
+func (x *ReadBloomFilter) GetFilter() []byte {
+	if x != nil {
+		return x.Filter
+	}
+	return nil
+}
+
 var File_encoding_proto protoreflect.FileDescriptor
 
 const file_encoding_proto_rawDesc = "" +
@@ -214,7 +266,11 @@ const file_encoding_proto_rawDesc = "" +
 	"\x05dtype\x18\x04 \x01(\x0e2\x15.protocol.TensorDTypeR\x05dtype\"2\n" +
 	"\fLatentFactor\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
-	"\x04data\x18\x02 \x03(\x02R\x04data*'\n" +
+	"\x04data\x18\x02 \x03(\x02R\x04data\"J\n" +
+	"\x0fReadBloomFilter\x12\x1f\n" +
+	"\vcutoff_time\x18\x01 \x01(\x03R\n" +
+	"cutoffTime\x12\x16\n" +
+	"\x06filter\x18\x02 \x01(\fR\x06filter*'\n" +
 	"\vTensorDType\x12\v\n" +
 	"\aFLOAT32\x10\x00\x12\v\n" +
 	"\aFLOAT16\x10\x01B$Z\"github.com/gorse-io/gorse/protocolb\x06proto3"
@@ -232,11 +288,12 @@ func file_encoding_proto_rawDescGZIP() []byte {
 }
 
 var file_encoding_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_encoding_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_encoding_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_encoding_proto_goTypes = []any{
-	(TensorDType)(0),     // 0: protocol.TensorDType
-	(*Tensor)(nil),       // 1: protocol.Tensor
-	(*LatentFactor)(nil), // 2: protocol.LatentFactor
+	(TensorDType)(0),        // 0: protocol.TensorDType
+	(*Tensor)(nil),          // 1: protocol.Tensor
+	(*LatentFactor)(nil),    // 2: protocol.LatentFactor
+	(*ReadBloomFilter)(nil), // 3: protocol.ReadBloomFilter
 }
 var file_encoding_proto_depIdxs = []int32{
 	0, // 0: protocol.Tensor.dtype:type_name -> protocol.TensorDType
@@ -258,7 +315,7 @@ func file_encoding_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_encoding_proto_rawDesc), len(file_encoding_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -17,7 +17,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -52,6 +51,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 type WorkerTestSuite struct {
@@ -242,12 +242,12 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	for _, user := range []string{"a", "b"} {
 		raw, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, user)).Bytes()
 		suite.Require().NoError(err)
-		suite.Require().Greater(len(raw), 8)
-		cutoff := int64(binary.BigEndian.Uint64(raw[:8]))
-		suite.Require().GreaterOrEqual(cutoff, start)
-		suite.Require().LessOrEqual(cutoff, end)
+		var cached protocol.ReadBloomFilter
+		suite.Require().NoError(proto.Unmarshal(raw, &cached))
+		suite.Require().GreaterOrEqual(cached.CutoffTime, start)
+		suite.Require().LessOrEqual(cached.CutoffTime, end)
 		var filter bloom.BloomFilter
-		suite.Require().NoError(filter.UnmarshalBinary(raw[8:]))
+		suite.Require().NoError(filter.UnmarshalBinary(cached.Filter))
 		suite.Equal(user == "a", filter.TestString("seen"))
 		suite.False(filter.TestString("future"))
 	}
