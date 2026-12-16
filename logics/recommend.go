@@ -48,19 +48,21 @@ type Recommender struct {
 	dataClient   data.Database
 	vectorClient vectors.Database
 
-	online       bool
-	coldstart    bool
-	userId       string
-	userFeedback []data.Feedback
-	categories   []string
-	excludeSet   mapset.Set[string]
+	online         bool
+	coldstart      bool
+	userId         string
+	userFeedback   []data.Feedback
+	feedbackCutoff time.Time
+	categories     []string
+	excludeSet     mapset.Set[string]
 }
 
 type RecommenderFunc func(ctx context.Context) ([]cache.Score, string, error)
 
 func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, dataClient data.Database, vectorClient vectors.Database, online bool, userId string, categories []string) (*Recommender, error) {
 	// Load user feedback
-	userFeedback, err := dataClient.GetUserFeedback(context.Background(), userId, new(time.Now()))
+	cutoff := time.Now()
+	userFeedback, err := dataClient.GetUserFeedback(context.Background(), userId, &cutoff)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -79,16 +81,17 @@ func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, d
 		}
 	}
 	return &Recommender{
-		config:       config,
-		cacheClient:  cacheClient,
-		dataClient:   dataClient,
-		vectorClient: vectorClient,
-		userId:       userId,
-		userFeedback: userFeedback,
-		online:       online,
-		coldstart:    coldstart,
-		categories:   categories,
-		excludeSet:   excludeSet,
+		config:         config,
+		cacheClient:    cacheClient,
+		dataClient:     dataClient,
+		vectorClient:   vectorClient,
+		userId:         userId,
+		userFeedback:   userFeedback,
+		feedbackCutoff: cutoff,
+		online:         online,
+		coldstart:      coldstart,
+		categories:     categories,
+		excludeSet:     excludeSet,
 	}, nil
 }
 
@@ -98,6 +101,10 @@ func (r *Recommender) ExcludeSet() mapset.Set[string] {
 
 func (r *Recommender) UserFeedback() []data.Feedback {
 	return r.userFeedback
+}
+
+func (r *Recommender) FeedbackCutoff() time.Time {
+	return r.feedbackCutoff
 }
 
 func (r *Recommender) IsColdStart() bool {

@@ -15,7 +15,9 @@
 package worker
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"strings"
 	"sync"
 	"time"
@@ -188,7 +190,7 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 			log.Logger().Error("failed to create recommender", zap.String("user_id", userId), zap.Error(err))
 			return
 		}
-		if err := p.cacheReadBloomFilter(ctx, userId, recommender.UserFeedback()); err != nil {
+		if err := p.cacheReadBloomFilter(ctx, userId, recommender); err != nil {
 			log.Logger().Error("failed to cache read Bloom filter", zap.String("user_id", userId), zap.Error(err))
 		}
 		// skip inactive users before max recommend period
@@ -334,9 +336,9 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 	OfflineRecommendStepSecondsVec.WithLabelValues("popular_recommend").Set(popularRecommendSeconds.Load())
 }
 
-func (p *Pipeline) cacheReadBloomFilter(ctx context.Context, userId string, feedback []data.Feedback) error {
+func (p *Pipeline) cacheReadBloomFilter(ctx context.Context, userId string, recommender *logics.Recommender) error {
 	items := make(map[string]struct{})
-	for _, f := range feedback {
+	for _, f := range recommender.UserFeedback() {
 		if expression.MatchFeedbackTypeExpressions(p.Config.Recommend.DataSource.ReadFeedbackTypes, f.FeedbackType, f.Value) {
 			items[f.ItemId] = struct{}{}
 		}
@@ -345,11 +347,14 @@ func (p *Pipeline) cacheReadBloomFilter(ctx context.Context, userId string, feed
 	for id := range items {
 		filter.AddString(id)
 	}
-	raw, err := filter.MarshalBinary()
-	if err != nil {
+	var raw bytes.Buffer
+	if err := binary.Write(&raw, binary.BigEndian, recommender.FeedbackCutoff().UnixMilli()); err != nil {
 		return err
 	}
-	return p.CacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, userId), raw))
+	if _, err := filter.WriteTo(&raw); err != nil {
+		return err
+	}
+	return p.CacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, userId), raw.Bytes()))
 }
 
 // checkUserActiveTime checks if a user is active based on their last modification time.
