@@ -17,6 +17,7 @@ package worker
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -235,12 +236,18 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 		{FeedbackType: "other", UserId: "b", ItemId: "seen"},
 	}, true, true, true)
 	suite.Require().NoError(err)
+	start := time.Now().UnixMilli()
 	suite.Recommend(ctx, []data.User{{UserId: "a"}, {UserId: "b"}}, nil)
+	end := time.Now().UnixMilli()
 	for _, user := range []string{"a", "b"} {
 		raw, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, user)).Bytes()
 		suite.Require().NoError(err)
+		suite.Require().Greater(len(raw), 8)
+		cutoff := int64(binary.BigEndian.Uint64(raw[:8]))
+		suite.Require().GreaterOrEqual(cutoff, start)
+		suite.Require().LessOrEqual(cutoff, end)
 		var filter bloom.BloomFilter
-		suite.Require().NoError(filter.UnmarshalBinary(raw))
+		suite.Require().NoError(filter.UnmarshalBinary(raw[8:]))
 		suite.Equal(user == "a", filter.TestString("seen"))
 		suite.False(filter.TestString("future"))
 	}
