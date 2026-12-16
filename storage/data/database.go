@@ -15,7 +15,6 @@
 package data
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"reflect"
@@ -51,9 +50,9 @@ func ValidateLabels(o any) error {
 					return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
 				}
 			}
-		case json.Number:
+		case float64:
 			for _, val := range labels {
-				if _, ok := val.(json.Number); !ok {
+				if _, ok := val.(float64); !ok {
 					return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
 				}
 			}
@@ -68,7 +67,7 @@ func ValidateLabels(o any) error {
 			}
 		}
 		return nil
-	case string, json.Number:
+	case string, float64:
 		return nil
 	default:
 		return errors.Errorf("unsupported type in labels: %v", reflect.TypeOf(labels))
@@ -90,9 +89,7 @@ func MergeLabels(current []byte, delta any) (any, error) {
 		}
 	}
 	var labels any
-	decoder := json.NewDecoder(bytes.NewReader(current))
-	decoder.UseNumber()
-	if err := decoder.Decode(&labels); err != nil {
+	if err := json.Unmarshal(current, &labels); err != nil {
 		return nil, err
 	}
 	if err := ValidateLabels(labels); err != nil {

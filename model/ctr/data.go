@@ -16,7 +16,6 @@ package ctr
 
 import (
 	"bufio"
-	"encoding/json"
 	"os"
 	"sort"
 	"strconv"
@@ -74,11 +73,10 @@ func convertLabels(result []Label, prefix string, o any) []Label {
 			Name:  prefix + labels,
 			Value: 1,
 		})
-	case json.Number:
-		value, _ := labels.Float64()
+	case float64:
 		result = append(result, Label{
 			Name:  prefix,
-			Value: float32(value),
+			Value: float32(labels),
 		})
 	}
 	return result
@@ -129,7 +127,6 @@ func convertEmbeddings(result []Embedding, prefix string, o any) []Embedding {
 				value = append(value, v)
 			case int:
 				value = append(value, float32(v))
-			case json.Number:
 			default:
 				return result
 			}
