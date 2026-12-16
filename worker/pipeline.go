@@ -15,9 +15,7 @@
 package worker
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +31,7 @@ import (
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/logics"
 	"github.com/gorse-io/gorse/model/ctr"
+	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -40,6 +39,7 @@ import (
 	"github.com/samber/lo"
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/proto"
 	"modernc.org/strutil"
 )
 
@@ -347,14 +347,18 @@ func (p *Pipeline) cacheReadBloomFilter(ctx context.Context, userId string, reco
 	for id := range items {
 		filter.AddString(id)
 	}
-	var raw bytes.Buffer
-	if err := binary.Write(&raw, binary.BigEndian, recommender.FeedbackCutoff().UnixMilli()); err != nil {
+	buf, err := filter.MarshalBinary()
+	if err != nil {
 		return err
 	}
-	if _, err := filter.WriteTo(&raw); err != nil {
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{
+		CutoffTime: recommender.FeedbackCutoff().UnixMilli(),
+		Filter:     buf,
+	})
+	if err != nil {
 		return err
 	}
-	return p.CacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, userId), raw.Bytes()))
+	return p.CacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, userId), raw))
 }
 
 // checkUserActiveTime checks if a user is active based on their last modification time.

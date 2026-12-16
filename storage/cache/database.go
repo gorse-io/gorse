@@ -46,8 +46,7 @@ const (
 	RecommendDigest                  = "recommend_digest"
 	RecommendUpdateTime              = "recommend_update_time"
 
-	// ReadBloomFilter stores the feedback query cutoff (8-byte big-endian Unix milliseconds)
-	// followed by the binary Bloom filter of the user's read item IDs.
+	// ReadBloomFilter stores a serialized protocol.ReadBloomFilter per user.
 	ReadBloomFilter = "read_bloom_filter"
 
 	// ItemCategories is the set of item categories. The format of key:
