@@ -94,7 +94,6 @@ require (
 	gorm.io/driver/sqlite v1.6.0
 	gorm.io/gorm v1.31.1
 	modernc.org/quickjs v0.17.1
-	modernc.org/sortutil v1.2.1
 	modernc.org/sqlite v1.59.1-0.20260918114324-b63dd6062c4a
 	modernc.org/strutil v1.2.1
 )

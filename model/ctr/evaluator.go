@@ -15,12 +15,11 @@
 package ctr
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/chewxy/math32"
 	"github.com/gorse-io/gorse/dataset"
 	"github.com/samber/lo"
-	"modernc.org/sortutil"
 )
 
 // EvaluateRegression evaluates factorization machines in regression task.
@@ -134,8 +133,8 @@ func Accuracy(posPrediction, negPrediction []float32) float32 {
 }
 
 func AUC(posPrediction, negPrediction []float32) float32 {
-	sort.Sort(sortutil.Float32Slice(posPrediction))
-	sort.Sort(sortutil.Float32Slice(negPrediction))
+	slices.Sort(posPrediction)
+	slices.Sort(negPrediction)
 	var sum float32
 	var nPos int
 	for pPos := range posPrediction {

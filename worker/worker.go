@@ -24,6 +24,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -472,7 +473,7 @@ func (w *Worker) WorkerName() (string, error) {
 func (w *Worker) pullUsers(peers []string, me string) ([]data.User, error) {
 	ctx := context.Background()
 	// locate me
-	if !lo.Contains(peers, me) {
+	if !slices.Contains(peers, me) {
 		return nil, errors.New("current node isn't in worker nodes")
 	}
 	// create consistent hash ring
