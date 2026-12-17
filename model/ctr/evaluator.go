@@ -15,7 +15,7 @@
 package ctr
 
 import (
-	"sort"
+	"slices"
 
 	"github.com/chewxy/math32"
 	"github.com/gorse-io/gorse/dataset"
@@ -133,9 +133,8 @@ func Accuracy(posPrediction, negPrediction []float32) float32 {
 }
 
 func AUC(posPrediction, negPrediction []float32) float32 {
-	// Keep the original < comparison: slices.Sort would move NaNs to the front.
-	sort.Slice(posPrediction, func(i, j int) bool { return posPrediction[i] < posPrediction[j] })
-	sort.Slice(negPrediction, func(i, j int) bool { return negPrediction[i] < negPrediction[j] })
+	slices.Sort(posPrediction)
+	slices.Sort(negPrediction)
 	var sum float32
 	var nPos int
 	for pPos := range posPrediction {
