@@ -18,11 +18,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"modernc.org/sortutil"
 )
 
 func TestPriorityQueue(t *testing.T) {
@@ -40,7 +38,7 @@ func TestPriorityQueue(t *testing.T) {
 	assert.Equal(t, len(elements), cp.Len())
 
 	// test peek pop
-	sort.Sort(sortutil.Int32Slice(elements))
+	slices.Sort(elements)
 	for _, e := range elements {
 		value, weight := pq.Peek()
 		assert.Equal(t, e, value)

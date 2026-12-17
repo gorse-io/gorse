@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +29,6 @@ import (
 	"github.com/pkg/errors"
 	"github.com/redis/go-redis/extra/redisotel/v9"
 	"github.com/redis/go-redis/v9"
-	"github.com/samber/lo"
 	semconv "go.opentelemetry.io/otel/semconv/v1.8.0"
 	"go.uber.org/zap"
 )
@@ -106,7 +106,7 @@ func (r *Redis) Init() error {
 		return errors.WithStack(err)
 	}
 	// create index
-	if !lo.Contains(indices, r.DocumentTable()) {
+	if !slices.Contains(indices, r.DocumentTable()) {
 		_, err = r.client.FTCreate(context.TODO(), r.DocumentTable(),
 			&redis.FTCreateOptions{
 				OnHash: true,

@@ -16,13 +16,14 @@ package ctr
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/c-bata/goptuna"
 	"github.com/gorse-io/gorse/common/monitor"
 	"github.com/gorse-io/gorse/dataset"
 	"github.com/gorse-io/gorse/storage/meta"
 	"github.com/pkg/errors"
-	"golang.org/x/exp/maps"
 )
 
 type ModelCreator func() FactorizationMachines
@@ -41,7 +42,7 @@ type ModelSearch struct {
 func NewModelSearch(models map[string]ModelCreator, trainSet, testSet dataset.CTRSplit, config *FitConfig) *ModelSearch {
 	return &ModelSearch{
 		modelCreators: models,
-		modelTypes:    maps.Keys(models),
+		modelTypes:    slices.Collect(maps.Keys(models)),
 		trainSet:      trainSet,
 		testSet:       testSet,
 		config:        config,

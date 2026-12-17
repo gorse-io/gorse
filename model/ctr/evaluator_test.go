@@ -15,9 +15,18 @@
 package ctr
 
 import (
-	"github.com/stretchr/testify/assert"
+	"math"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
+
+func TestAUC(t *testing.T) {
+	assert.Zero(t, AUC(nil, []float32{1}))
+	assert.Zero(t, AUC([]float32{1}, nil))
+	assert.Equal(t, float32(0.75), AUC([]float32{3, 2}, []float32{2, 1}))
+	assert.Equal(t, float32(0.5), AUC([]float32{2}, []float32{1, float32(math.NaN())}))
+}
 
 func TestPrecision(t *testing.T) {
 	posPrediction := []float32{1, 1, 1}

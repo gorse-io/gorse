@@ -17,25 +17,31 @@ package util
 import (
 	"reflect"
 	"strconv"
-
-	"golang.org/x/exp/constraints"
 )
 
-func ParseFloat[T constraints.Float](s string) (T, error) {
+type signed interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64
+}
+
+type unsigned interface {
+	~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr
+}
+
+func ParseFloat[T ~float32 | ~float64](s string) (T, error) {
 	v, err := strconv.ParseFloat(s, reflect.TypeOf(T(0)).Bits())
 	return T(v), err
 }
 
-func ParseUInt[T constraints.Unsigned](s string) (T, error) {
+func ParseUInt[T unsigned](s string) (T, error) {
 	v, err := strconv.ParseUint(s, 10, reflect.TypeOf(T(0)).Bits())
 	return T(v), err
 }
 
-func ParseInt[T constraints.Signed](s string) (T, error) {
+func ParseInt[T signed](s string) (T, error) {
 	v, err := strconv.ParseInt(s, 10, reflect.TypeOf(T(0)).Bits())
 	return T(v), err
 }
 
-func FormatInt[T constraints.Signed](i T) string {
+func FormatInt[T signed](i T) string {
 	return strconv.FormatInt(int64(i), 10)
 }

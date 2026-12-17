@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -834,7 +835,7 @@ func FilterVisibleItemsByCategories(ctx context.Context, dataClient data.Databas
 	visibleItems := mapset.NewSet[string]()
 	for _, item := range items {
 		categoryMatched := len(categories) == 0 || lo.EveryBy(categories, func(category string) bool {
-			return lo.Contains(item.Categories, category)
+			return slices.Contains(item.Categories, category)
 		})
 		if !item.IsHidden && categoryMatched {
 			visibleItems.Add(item.ItemId)
@@ -1889,7 +1890,7 @@ func (s *RestServer) insertItemCategory(request *restful.Request, response *rest
 		InternalServerError(response, err)
 		return
 	}
-	if !lo.Contains(item.Categories, category) {
+	if !slices.Contains(item.Categories, category) {
 		item.Categories = append(item.Categories, category)
 	}
 	if err = s.checkItemSize(item); err != nil {

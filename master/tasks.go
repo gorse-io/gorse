@@ -16,6 +16,7 @@ package master
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1284,7 +1285,7 @@ func (m *Master) collectGarbage(parent context.Context, dataSet *dataset.Dataset
 	err := m.CacheClient.ScanScores(ctx, func(collection, id, subset string, timestamp time.Time) error {
 		switch collection {
 		case cache.NonPersonalized:
-			if !lo.ContainsBy(m.Config.Recommend.NonPersonalized, func(cfg config.NonPersonalizedConfig) bool {
+			if !slices.ContainsFunc(m.Config.Recommend.NonPersonalized, func(cfg config.NonPersonalizedConfig) bool {
 				return cfg.Name == subset
 			}) {
 				return m.CacheClient.DeleteScores(ctx, []string{cache.NonPersonalized}, cache.ScoreCondition{

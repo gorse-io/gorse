@@ -17,12 +17,13 @@ package cf
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/c-bata/goptuna"
 	"github.com/gorse-io/gorse/common/monitor"
 	"github.com/gorse-io/gorse/dataset"
 	"github.com/gorse-io/gorse/storage/meta"
-	"golang.org/x/exp/maps"
 )
 
 type ModelCreator func() MatrixFactorization
@@ -41,7 +42,7 @@ type ModelSearch struct {
 func NewModelSearch(models map[string]ModelCreator, trainSet, valSet dataset.CFSplit, config *FitConfig) *ModelSearch {
 	return &ModelSearch{
 		modelCreators: models,
-		modelTypes:    maps.Keys(models),
+		modelTypes:    slices.Collect(maps.Keys(models)),
 		trainSet:      trainSet,
 		valSet:        valSet,
 		config:        config,
