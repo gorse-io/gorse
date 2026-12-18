@@ -1746,6 +1746,57 @@ func (suite *ServerTestSuite) TestGetRecommends() {
 		End()
 }
 
+func (suite *ServerTestSuite) TestGetRecommendsCategoryCap() {
+	ctx := suite.T().Context()
+	suite.Require().NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{
+		{ItemId: "ab", Categories: []string{"a", "a", "b"}},
+		{ItemId: "fallback", Categories: []string{"d"}},
+	}))
+	suite.Require().NoError(suite.CacheClient.AddScores(ctx, cache.Recommend, "0", []cache.Score{
+		{Id: "ab", Score: 5, Categories: []string{"a"}},
+		{Id: "a", Score: 4, Categories: []string{"a"}},
+		{Id: "b", Score: 3, Categories: []string{"b"}},
+		{Id: "c", Score: 2, Categories: []string{"", "c"}},
+		{Id: "other", Score: 1, Categories: []string{""}},
+	}))
+
+	check := func(query, want string) {
+		suite.T().Helper()
+		request := httptest.NewRequest(http.MethodGet, "/api/recommend/0"+query, nil)
+		request.Header.Set("X-API-Key", apiKey)
+		response := httptest.NewRecorder()
+		suite.handler.ServeHTTP(response, request)
+		suite.Equal(http.StatusOK, response.Code)
+		suite.JSONEq(want, response.Body.String())
+	}
+	check("?n=3", `["ab","a","b"]`)
+	suite.Config.Recommend.CategoryCap = 1
+	check("?n=3", `["ab","c","other"]`)
+	check("?offset=3&n=2", `["fallback","a"]`)
+	check("?n=10", `["ab","c","other","fallback","a","b"]`)
+	check("?category=a&n=2", `["ab","a"]`)
+	suite.Config.Recommend.CategoryCap = 2
+	check("?n=3", `["ab","a","b"]`)
+
+	suite.Config.Recommend.CategoryCap = 1
+	suite.Config.Recommend.External = []config.ExternalConfig{{Name: "broken", Script: `throw new Error("unavailable")`}}
+	suite.Config.Recommend.Fallback.Recommenders = []string{"external/broken"}
+	check("?n=4", `["ab","c","other","a"]`)
+	suite.Config.Recommend.Fallback.Recommenders = []string{"external/broken", "latest"}
+	check("?n=4", `["ab","c","other","fallback"]`)
+
+	// Cached scores still include an item that was hidden and one that changed categories.
+	suite.Require().NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{
+		{ItemId: "hidden", Categories: []string{"a"}, IsHidden: true},
+		{ItemId: "moved", Categories: []string{"d"}},
+	}))
+	suite.Require().NoError(suite.CacheClient.AddScores(ctx, cache.Recommend, "0", []cache.Score{
+		{Id: "hidden", Score: 7, Categories: []string{"a"}},
+		{Id: "moved", Score: 6, Categories: []string{"a"}},
+	}))
+	check("?category=a&n=2", `["ab","a"]`)
+}
+
 func (suite *ServerTestSuite) TestGetRecommendsMultiCategories() {
 	ctx := suite.T().Context()
 	// insert recommendation
