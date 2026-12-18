@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bits-and-blooms/bloom/v3"
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/floats"
@@ -30,6 +31,7 @@ import (
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/logics"
 	"github.com/gorse-io/gorse/model/ctr"
+	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -37,6 +39,7 @@ import (
 	"github.com/samber/lo"
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
+	"google.golang.org/protobuf/proto"
 	"modernc.org/strutil"
 )
 
@@ -180,7 +183,7 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 		}()
 		user := users[jobId]
 		userId := user.UserId
-		// skip inactive users before max recommend period
+		// Skip inactive users and users with fresh recommendations.
 		if !p.checkUserActiveTime(ctx, userId) || !p.checkRecommendCacheOutOfDate(ctx, userId) {
 			return
 		}
@@ -191,6 +194,9 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 		if err != nil {
 			log.Logger().Error("failed to create recommender", zap.String("user_id", userId), zap.Error(err))
 			return
+		}
+		if err := p.buildReadBloomFilter(ctx, userId, recommender); err != nil {
+			log.Logger().Error("failed to cache read Bloom filter", zap.String("user_id", userId), zap.Error(err))
 		}
 		if !p.dontskipColdStartUsers && recommender.IsColdStart() {
 			// skip cold-start users without any positive feedback
@@ -328,6 +334,27 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 	OfflineRecommendStepSecondsVec.WithLabelValues("user_based_recommend").Set(userBasedRecommendSeconds.Load())
 	OfflineRecommendStepSecondsVec.WithLabelValues("latest_recommend").Set(latestRecommendSeconds.Load())
 	OfflineRecommendStepSecondsVec.WithLabelValues("popular_recommend").Set(popularRecommendSeconds.Load())
+}
+
+func (p *Pipeline) buildReadBloomFilter(ctx context.Context, userId string, recommender *logics.Recommender) error {
+	// Before recommendation, the offline exclude set contains only historical feedback items.
+	items := recommender.ExcludeSet()
+	filter := bloom.NewWithEstimates(uint(max(8, items.Cardinality())), 0.01)
+	for id := range mapset.Elements(items) {
+		filter.AddString(id)
+	}
+	buf, err := filter.MarshalBinary()
+	if err != nil {
+		return err
+	}
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{
+		CutoffTime: recommender.FeedbackCutoff().UnixMilli(),
+		Filter:     buf,
+	})
+	if err != nil {
+		return err
+	}
+	return p.CacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, userId), raw))
 }
 
 // checkUserActiveTime checks if a user is active based on their last modification time.

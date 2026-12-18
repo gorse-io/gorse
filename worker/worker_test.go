@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bits-and-blooms/bloom/v3"
 	"github.com/c-bata/goptuna"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
@@ -50,6 +51,7 @@ import (
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 type WorkerTestSuite struct {
@@ -222,6 +224,53 @@ func (suite *WorkerTestSuite) TestRecommendCollaborative() {
 		{Id: "1", Score: 1, Categories: []string{"*"}, Timestamp: recommendTime},
 		{Id: "0", Score: 0, Categories: []string{}, Timestamp: recommendTime},
 	}, recommends)
+}
+
+func (suite *WorkerTestSuite) TestReadBloomFilter() {
+	ctx := suite.T().Context()
+	suite.dontskipColdStartUsers = false
+	suite.Config.Recommend.DataSource.ReadFeedbackTypes = []expression.FeedbackTypeExpression{expression.MustParseFeedbackTypeExpression("view")}
+	suite.Config.Recommend.DataSource.PositiveFeedbackTypes = []expression.FeedbackTypeExpression{expression.MustParseFeedbackTypeExpression("like")}
+	suite.Config.Recommend.DataSource.NegativeFeedbackTypes = []expression.FeedbackTypeExpression{expression.MustParseFeedbackTypeExpression("dislike")}
+	err := suite.DataClient.BatchInsertFeedback(ctx, []data.Feedback{
+		{FeedbackType: "view", UserId: "a", ItemId: "seen"},
+		{FeedbackType: "like", UserId: "a", ItemId: "liked"},
+		{FeedbackType: "dislike", UserId: "a", ItemId: "disliked"},
+		{FeedbackType: "view", UserId: "a", ItemId: "future", Timestamp: time.Now().Add(time.Hour)},
+		{FeedbackType: "other", UserId: "b", ItemId: "other"},
+	}, true, true, true)
+	suite.Require().NoError(err)
+	start := time.Now().UnixMilli()
+	suite.Recommend(ctx, []data.User{{UserId: "a"}, {UserId: "b"}}, nil)
+	end := time.Now().UnixMilli()
+
+	rawA, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, "a")).Bytes()
+	suite.Require().NoError(err)
+	var cachedA protocol.ReadBloomFilter
+	suite.Require().NoError(proto.Unmarshal(rawA, &cachedA))
+	suite.Require().GreaterOrEqual(cachedA.CutoffTime, start)
+	suite.Require().LessOrEqual(cachedA.CutoffTime, end)
+	var filterA bloom.BloomFilter
+	suite.Require().NoError(filterA.UnmarshalBinary(cachedA.Filter))
+	suite.True(filterA.TestString("seen"))
+	suite.True(filterA.TestString("liked"))
+	suite.True(filterA.TestString("disliked"))
+	suite.False(filterA.TestString("other"))
+	suite.False(filterA.TestString("future"))
+
+	rawB, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, "b")).Bytes()
+	suite.Require().NoError(err)
+	var cachedB protocol.ReadBloomFilter
+	suite.Require().NoError(proto.Unmarshal(rawB, &cachedB))
+	suite.Require().GreaterOrEqual(cachedB.CutoffTime, start)
+	suite.Require().LessOrEqual(cachedB.CutoffTime, end)
+	var filterB bloom.BloomFilter
+	suite.Require().NoError(filterB.UnmarshalBinary(cachedB.Filter))
+	suite.False(filterB.TestString("seen"))
+	suite.False(filterB.TestString("liked"))
+	suite.False(filterB.TestString("disliked"))
+	suite.True(filterB.TestString("other"))
+	suite.False(filterB.TestString("future"))
 }
 
 func (suite *WorkerTestSuite) TestRecommendColdStart() {

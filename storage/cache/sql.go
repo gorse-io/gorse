@@ -132,7 +132,7 @@ const (
 
 type SQLValue struct {
 	Name  string `gorm:"type:varchar(256);primaryKey"`
-	Value string `gorm:"type:varchar(256);not null"`
+	Value []byte `gorm:"not null"`
 }
 
 type PostgresDocument struct {
@@ -297,14 +297,14 @@ func (db *SQLDatabase) Get(ctx context.Context, name string) *ReturnValue {
 	}
 	defer rs.Close()
 	if rs.Next() {
-		var value string
+		var value []byte
 		err := rs.Scan(&value)
 		if err != nil {
 			return &ReturnValue{err: errors.WithStack(err), exists: false}
 		}
 		return &ReturnValue{value: value, exists: true}
 	}
-	return &ReturnValue{value: "", exists: false}
+	return &ReturnValue{}
 }
 
 func (db *SQLDatabase) Delete(ctx context.Context, name string) error {

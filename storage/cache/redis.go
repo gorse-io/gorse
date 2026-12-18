@@ -218,10 +218,10 @@ func (r *Redis) Set(ctx context.Context, values ...Value) error {
 
 // Get returns a value from Redis.
 func (r *Redis) Get(ctx context.Context, key string) *ReturnValue {
-	val, err := r.client.Get(ctx, r.Key(key)).Result()
+	val, err := r.client.Get(ctx, r.Key(key)).Bytes()
 	if err != nil {
 		if err == redis.Nil {
-			return &ReturnValue{value: "", exists: false}
+			return &ReturnValue{}
 		}
 		return &ReturnValue{err: err, exists: false}
 	}

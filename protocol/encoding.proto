@@ -35,3 +35,8 @@ message LatentFactor {
   string id = 1;
   repeated float data = 2;
 }
+
+message ReadBloomFilter {
+  int64 cutoff_time = 1; // Feedback query cutoff in Unix milliseconds.
+  bytes filter = 2;
+}

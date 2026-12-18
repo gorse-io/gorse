@@ -27,6 +27,7 @@ import (
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
+	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
@@ -35,6 +36,7 @@ import (
 	"github.com/steinfletcher/apitest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/protobuf/proto"
 )
 
 const apiKey = "test_api_key"
@@ -1304,7 +1306,7 @@ func (suite *ServerTestSuite) TestFeedback() {
 		Status(http.StatusOK).
 		Body(`{"RowAffected": 1}`).
 		End()
-	ret, err := suite.DataClient.GetUserFeedback(ctx, "0", suite.Config.Now(), expression.MustParseFeedbackTypeExpression("click"))
+	ret, err := suite.DataClient.GetUserFeedback(ctx, "0", nil, suite.Config.Now(), expression.MustParseFeedbackTypeExpression("click"))
 	assert.NoError(t, err)
 	assert.Equal(t, 1, len(ret))
 	assert.Equal(t, "override", ret[0].Comment)
@@ -1321,7 +1323,7 @@ func (suite *ServerTestSuite) TestFeedback() {
 		Status(http.StatusOK).
 		Body(`{"RowAffected": 1}`).
 		End()
-	ret, err = suite.DataClient.GetUserFeedback(ctx, "0", suite.Config.Now(), expression.MustParseFeedbackTypeExpression("click"))
+	ret, err = suite.DataClient.GetUserFeedback(ctx, "0", nil, suite.Config.Now(), expression.MustParseFeedbackTypeExpression("click"))
 	assert.NoError(t, err)
 	assert.Equal(t, 1, len(ret))
 	assert.Equal(t, "not_override", ret[0].Comment)
@@ -1540,6 +1542,27 @@ func (suite *ServerTestSuite) TestUserToUser() {
 			{Id: "5", Score: 1},
 		})).
 		End()
+}
+
+func (suite *ServerTestSuite) TestFeedbackBloomFilterInvalidation() {
+	ctx := suite.T().Context()
+	cutoff := time.Now().Add(-time.Hour)
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli()})
+	suite.Require().NoError(err)
+	keyA, keyB := cache.Key(cache.ReadBloomFilter, "a"), cache.Key(cache.ReadBloomFilter, "b")
+	suite.Require().NoError(suite.CacheClient.Set(ctx, cache.Bytes(keyA, raw), cache.Bytes(keyB, raw)))
+
+	apitest.New().Handler(suite.handler).Post("/api/feedback").Header("X-API-Key", apiKey).
+		JSON([]data.Feedback{
+			{UserId: "a", ItemId: "backfill", FeedbackType: "view", Timestamp: cutoff.Add(-time.Minute)},
+			{UserId: "a", ItemId: "recent", FeedbackType: "view", Timestamp: cutoff.Add(time.Minute)},
+			{UserId: "b", ItemId: "recent", FeedbackType: "view", Timestamp: cutoff.Add(time.Minute)},
+		}).Expect(suite.T()).Status(http.StatusOK).End()
+	suite.False(suite.CacheClient.Get(ctx, keyA).Exists())
+	suite.True(suite.CacheClient.Get(ctx, keyB).Exists())
+	apitest.New().Handler(suite.handler).Delete("/api/feedback/b/recent").Header("X-API-Key", apiKey).
+		Expect(suite.T()).Status(http.StatusOK).End()
+	suite.False(suite.CacheClient.Get(ctx, keyB).Exists())
 }
 
 func (suite *ServerTestSuite) TestDeleteFeedback() {

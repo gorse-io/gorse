@@ -21,13 +21,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bits-and-blooms/bloom/v3"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
+	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/protobuf/proto"
 )
 
 type RecommenderTestSuite struct {
@@ -69,6 +72,75 @@ func (suite *RecommenderTestSuite) TearDownSuite() {
 	suite.NoError(err)
 }
 
+func (suite *RecommenderTestSuite) TestReadBloomFilter() {
+	ctx := suite.T().Context()
+	const user = "bloom-user"
+	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	cfg := config.RecommendConfig{
+		CacheSize: 10,
+		DataSource: config.DataSourceConfig{
+			NegativeFeedbackTypes: []expression.FeedbackTypeExpression{{FeedbackType: "dislike"}},
+		},
+		Fallback: config.FallbackConfig{Recommenders: []string{CollaborativeRecommender}},
+	}
+	suite.Require().NoError(suite.dataClient.BatchInsertFeedback(ctx, []data.Feedback{
+		{UserId: user, ItemId: "old", FeedbackType: "view", Timestamp: cutoff.Add(-time.Hour)},
+		{UserId: user, ItemId: "negative", FeedbackType: "dislike", Timestamp: cutoff.Add(-time.Minute)},
+		{UserId: user, ItemId: "boundary", FeedbackType: "view", Timestamp: cutoff},
+		{UserId: user, ItemId: "recent", FeedbackType: "like", Timestamp: cutoff.Add(time.Minute)},
+		{UserId: user, ItemId: "future", FeedbackType: "view", Timestamp: time.Now().Add(time.Hour)},
+	}, true, true, true))
+	filter := bloom.NewWithEstimates(8, 0.01)
+	filter.AddString("old")
+	filter.AddString("negative")
+	buf, err := filter.MarshalBinary()
+	suite.Require().NoError(err)
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli(), Filter: buf})
+	suite.Require().NoError(err)
+	key := cache.Key(cache.ReadBloomFilter, user)
+	suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(key, raw)))
+	suite.Require().NoError(suite.cacheClient.AddScores(ctx, cache.Recommend, user, []cache.Score{
+		{Id: "old", Score: 4}, {Id: "recent", Score: 3}, {Id: "boundary", Score: 2}, {Id: "first", Score: 1},
+	}))
+	suite.Require().NoError(suite.cacheClient.AddScores(ctx, cache.CollaborativeFiltering, user, []cache.Score{
+		{Id: "negative", Score: 4}, {Id: "recent", Score: 3}, {Id: "first", Score: 2}, {Id: "future", Score: 1},
+	}))
+
+	r, err := NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, user, nil)
+	suite.Require().NoError(err)
+	suite.Len(r.UserFeedback(), 2)
+	suite.ElementsMatch([]string{"boundary", "recent"}, r.ExcludeSet().ToSlice())
+	scores, err := r.Recommend(ctx, 2)
+	suite.Require().NoError(err)
+	suite.Equal([]string{"first", "future"}, cache.ConvertDocumentsToValues(scores))
+
+	r, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, false, user, nil)
+	suite.Require().NoError(err)
+	suite.Len(r.UserFeedback(), 4)
+	suite.Nil(r.readFilter)
+
+	cfg.Replacement.EnableReplacement = true
+	r, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, user, nil)
+	suite.Require().NoError(err)
+	suite.Len(r.UserFeedback(), 4)
+	suite.False(r.isExcluded("old"))
+	suite.True(r.isExcluded("negative"))
+
+	cfg.Replacement.EnableReplacement = false
+	badFilter, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli(), Filter: make([]byte, 24)})
+	suite.Require().NoError(err)
+	future, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: time.Now().Add(time.Hour).UnixMilli(), Filter: buf})
+	suite.Require().NoError(err)
+	for _, invalid := range [][]byte{[]byte("invalid"), badFilter, future} {
+		suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(key, invalid)))
+		r, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, user, nil)
+		suite.Require().NoError(err)
+		suite.Nil(r.readFilter)
+		suite.Len(r.UserFeedback(), 4)
+		suite.True(r.isExcluded("old"))
+	}
+}
+
 func (suite *RecommenderTestSuite) TestItemToItem() {
 	ctx := suite.T().Context()
 	err := suite.vectorClient.AddCollection(ctx, vectors.ItemToItemCollection("embedding"), 2, vectors.Cosine, vectors.VectorConfig{})
@@ -105,6 +177,22 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	scores, digest, err := recommender.recommendItemToItem("embedding")(ctx)
 	suite.NoError(err)
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
+	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
+
+	// The source predates the filter and is absent from incremental feedback.
+	filter := bloom.NewWithEstimates(8, 0.01)
+	filter.AddString("source")
+	buf, err := filter.MarshalBinary()
+	suite.Require().NoError(err)
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: time.Now().UnixMilli(), Filter: buf})
+	suite.Require().NoError(err)
+	suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, "embedding_user"), raw)))
+	recommender, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, "embedding_user", []string{"movie"})
+	suite.Require().NoError(err)
+	suite.Empty(recommender.UserFeedback())
+	suite.False(recommender.IsColdStart())
+	scores, _, err = recommender.recommendItemToItem("embedding")(ctx)
+	suite.Require().NoError(err)
 	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
 
 	collection := vectors.ItemToItemCollection("tags-vector")
