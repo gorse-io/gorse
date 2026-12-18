@@ -16,21 +16,25 @@ package logics
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/bits-and-blooms/bloom/v3"
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/heap"
 	"github.com/gorse-io/gorse/common/util"
 	"github.com/gorse-io/gorse/config"
+	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -48,32 +52,37 @@ type Recommender struct {
 	dataClient   data.Database
 	vectorClient vectors.Database
 
-	online         bool
-	coldstart      bool
-	userId         string
-	userFeedback   []data.Feedback
-	feedbackCutoff time.Time
-	categories     []string
-	excludeSet     mapset.Set[string]
+	online           bool
+	coldstart        bool
+	userId           string
+	userFeedback     []data.Feedback
+	feedbackCutoff   time.Time
+	categories       []string
+	excludeSet       mapset.Set[string]
+	readFilter       *bloom.BloomFilter
+	positiveFeedback []data.Feedback
 }
 
 type RecommenderFunc func(ctx context.Context) ([]cache.Score, string, error)
 
 func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, dataClient data.Database, vectorClient vectors.Database, online bool, userId string, categories []string) (*Recommender, error) {
-	// Load user feedback
+	ctx := context.Background()
 	cutoff := time.Now()
-	userFeedback, err := dataClient.GetUserFeedback(context.Background(), userId, &cutoff)
+	var beginTime *time.Time
+	var readFilter *bloom.BloomFilter
+	if online && !config.Replacement.EnableReplacement && cacheClient != nil {
+		readFilter, beginTime = loadReadBloomFilter(ctx, cacheClient, userId, cutoff)
+	}
+	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, beginTime, &cutoff)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
 	excludeSet := mapset.NewSet[string]()
 	coldstart := true
 	for _, feedback := range userFeedback {
-		// Negative feedback items should always be excluded (highest priority)
-		if expression.MatchFeedbackTypeExpressions(config.DataSource.NegativeFeedbackTypes, feedback.FeedbackType, feedback.Value) {
-			excludeSet.Add(feedback.ItemId)
-		} else if !config.Replacement.EnableReplacement || !online {
-			// Other feedback items are excluded unless replacement is enabled
+		// Online replacement may reintroduce all but negative feedback.
+		if !online || !config.Replacement.EnableReplacement ||
+			expression.MatchFeedbackTypeExpressions(config.DataSource.NegativeFeedbackTypes, feedback.FeedbackType, feedback.Value) {
 			excludeSet.Add(feedback.ItemId)
 		}
 		if expression.MatchFeedbackTypeExpressions(config.DataSource.PositiveFeedbackTypes, feedback.FeedbackType, feedback.Value) {
@@ -92,13 +101,46 @@ func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, d
 		coldstart:      coldstart,
 		categories:     categories,
 		excludeSet:     excludeSet,
+		readFilter:     readFilter,
 	}, nil
 }
 
+func loadReadBloomFilter(ctx context.Context, client cache.Database, userId string, now time.Time) (*bloom.BloomFilter, *time.Time) {
+	raw, err := client.Get(ctx, cache.Key(cache.ReadBloomFilter, userId)).Bytes()
+	if err != nil || len(raw) == 0 {
+		return nil, nil
+	}
+	var cached protocol.ReadBloomFilter
+	if proto.Unmarshal(raw, &cached) != nil || cached.CutoffTime <= 0 || cached.CutoffTime > now.UnixMilli() {
+		return nil, nil
+	}
+	// The decoder allocates the declared bitset before reading its contents.
+	// Check the three uint64 header fields before decoding untrusted cache data.
+	buf := cached.Filter
+	if len(buf) < 24 {
+		return nil, nil
+	}
+	m, k, bits := binary.BigEndian.Uint64(buf), binary.BigEndian.Uint64(buf[8:]), binary.BigEndian.Uint64(buf[16:])
+	if m == 0 || m != bits || k == 0 || k > 64 || bits > uint64(len(buf)-24)*8 {
+		return nil, nil
+	}
+	var filter bloom.BloomFilter
+	if filter.UnmarshalBinary(buf) != nil {
+		return nil, nil
+	}
+	return &filter, new(time.UnixMilli(cached.CutoffTime))
+}
+
+func (r *Recommender) isExcluded(itemId string) bool {
+	return r.excludeSet.Contains(itemId) || (r.readFilter != nil && r.readFilter.TestString(itemId))
+}
+
+// ExcludeSet returns exact exclusions. Online recommendations may also use a Bloom filter.
 func (r *Recommender) ExcludeSet() mapset.Set[string] {
 	return r.excludeSet
 }
 
+// UserFeedback returns the loaded feedback, which may be incremental online.
 func (r *Recommender) UserFeedback() []data.Feedback {
 	return r.userFeedback
 }
@@ -108,6 +150,12 @@ func (r *Recommender) FeedbackCutoff() time.Time {
 }
 
 func (r *Recommender) IsColdStart() bool {
+	if r.coldstart && r.readFilter != nil {
+		// A user without recent positives can still have older positive feedback.
+		if feedback, err := r.getPositiveFeedback(context.Background()); err == nil {
+			return len(feedback) == 0
+		}
+	}
 	return r.coldstart
 }
 
@@ -119,7 +167,7 @@ func (r *Recommender) Recommend(ctx context.Context, limit int) (result []cache.
 		}
 		result = make([]cache.Score, 0, len(scores))
 		for _, score := range scores {
-			if !r.excludeSet.Contains(score.Id) {
+			if !r.isExcluded(score.Id) {
 				r.excludeSet.Add(score.Id)
 				result = append(result, score)
 			}
@@ -195,7 +243,7 @@ func (r *Recommender) recommendLatest(ctx context.Context) ([]cache.Score, strin
 	}
 	scores := make([]cache.Score, 0, len(items))
 	for _, item := range items {
-		if !r.excludeSet.Contains(item.ItemId) {
+		if !r.isExcluded(item.ItemId) {
 			scores = append(scores, cache.Score{
 				Id:         item.ItemId,
 				Score:      float64(item.Timestamp.Unix()),
@@ -226,7 +274,7 @@ func (r *Recommender) recommendNonPersonalized(name string) RecommenderFunc {
 		}
 		// remove excluded items
 		return lo.Filter(items, func(item cache.Score, index int) bool {
-			return !r.excludeSet.Contains(item.Id)
+			return !r.isExcluded(item.Id)
 		}), digest, nil
 	}
 }
@@ -244,8 +292,36 @@ func (r *Recommender) recommendCollaborative(ctx context.Context) ([]cache.Score
 	}
 	// remove excluded items
 	return lo.Filter(items, func(item cache.Score, index int) bool {
-		return !r.excludeSet.Contains(item.Id)
+		return !r.isExcluded(item.Id)
 	}), digest, nil
+}
+
+// getPositiveFeedback loads historical similarity seeds once, even if multiple
+// item-to-item recommenders are used with the same incremental feedback.
+func (r *Recommender) getPositiveFeedback(ctx context.Context) ([]data.Feedback, error) {
+	if r.positiveFeedback != nil {
+		return r.positiveFeedback, nil
+	}
+	feedbacks := r.userFeedback
+	types := r.config.DataSource.PositiveFeedbackTypes
+	if r.readFilter != nil && len(types) > 0 {
+		var err error
+		feedbacks, err = r.dataClient.GetUserFeedback(ctx, r.userId, nil, &r.feedbackCutoff, types...)
+		if err != nil {
+			return nil, err
+		}
+	}
+	data.SortFeedbacks(feedbacks)
+	r.positiveFeedback = make([]data.Feedback, 0, min(len(feedbacks), r.config.CacheSize))
+	for _, feedback := range feedbacks {
+		if expression.MatchFeedbackTypeExpressions(types, feedback.FeedbackType, feedback.Value) {
+			r.positiveFeedback = append(r.positiveFeedback, feedback)
+			if r.online && r.config.ContextSize <= len(r.positiveFeedback) {
+				break
+			}
+		}
+	}
+	return r.positiveFeedback, nil
 }
 
 func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
@@ -254,15 +330,9 @@ func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
 		if itemToItemConfig == nil {
 			return nil, "", fmt.Errorf("item-to-item recommender %s %w", name, storage.ErrNotFound)
 		}
-		data.SortFeedbacks(r.userFeedback)
-		userFeedback := make([]data.Feedback, 0, r.config.CacheSize)
-		for _, feedback := range r.userFeedback {
-			if expression.MatchFeedbackTypeExpressions(r.config.DataSource.PositiveFeedbackTypes, feedback.FeedbackType, feedback.Value) {
-				userFeedback = append(userFeedback, feedback)
-				if r.online && r.config.ContextSize <= len(userFeedback) {
-					break
-				}
-			}
+		userFeedback, err := r.getPositiveFeedback(ctx)
+		if err != nil {
+			return nil, "", errors.WithStack(err)
 		}
 		scores := make(map[string]float64)
 		categories := make(map[string][]string)
@@ -272,7 +342,7 @@ func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
 				return nil, "", errors.WithStack(err)
 			}
 			for _, neighbor := range neighbors {
-				if !r.excludeSet.Contains(neighbor.Id) {
+				if !r.isExcluded(neighbor.Id) {
 					scores[neighbor.Id] += neighbor.Score
 					categories[neighbor.Id] = neighbor.Categories
 				}
@@ -304,13 +374,13 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 		// aggregate scores
 		for _, user := range similarUsers {
 			// load historical feedback
-			feedbacks, err := r.dataClient.GetUserFeedback(ctx, user.Id, new(time.Now()), r.config.DataSource.PositiveFeedbackTypes...)
+			feedbacks, err := r.dataClient.GetUserFeedback(ctx, user.Id, nil, new(time.Now()), r.config.DataSource.PositiveFeedbackTypes...)
 			if err != nil {
 				return nil, "", errors.WithStack(err)
 			}
 			// add unseen items
 			for _, feedback := range feedbacks {
-				if !r.excludeSet.Contains(feedback.ItemId) {
+				if !r.isExcluded(feedback.ItemId) {
 					scores[feedback.ItemId] += user.Score
 				}
 			}
@@ -380,7 +450,7 @@ func (r *Recommender) recommendExternal(name string) RecommenderFunc {
 		}
 		scores := make([]cache.Score, 0, len(items))
 		for _, itemId := range items {
-			if !r.excludeSet.Contains(itemId) {
+			if !r.isExcluded(itemId) {
 				scores = append(scores, cache.Score{
 					Id: itemId,
 				})

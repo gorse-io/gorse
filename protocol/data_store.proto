@@ -158,6 +158,7 @@ message GetUserFeedbackRequest {
   string user_id = 1;
   google.protobuf.Timestamp end_time = 2;
   repeated FeedbackTypeExpression feedback_types = 3;
+  google.protobuf.Timestamp begin_time = 4;
 }
 
 message GetUserItemFeedbackRequest {
