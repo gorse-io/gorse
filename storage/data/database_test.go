@@ -253,6 +253,27 @@ func (suite *baseTestSuite) TestUsers() {
 	suite.NoError(err)
 }
 
+func (suite *baseTestSuite) TestGetUserFeedbackTimeRange() {
+	ctx := suite.T().Context()
+	begin := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := begin.Add(time.Hour)
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: FeedbackKey{"view", "u", "before"}, Timestamp: begin.Add(-time.Second)},
+		{FeedbackKey: FeedbackKey{"view", "u", "begin"}, Timestamp: begin},
+		{FeedbackKey: FeedbackKey{"view", "u", "end"}, Timestamp: end},
+		{FeedbackKey: FeedbackKey{"view", "u", "after"}, Timestamp: end.Add(time.Second)},
+		{FeedbackKey: FeedbackKey{"like", "u", "like"}, Timestamp: end},
+		{FeedbackKey: FeedbackKey{"view", "other", "other"}, Timestamp: end},
+	}, true, true, true))
+
+	feedback, err := suite.GetUserFeedback(ctx, "u", &begin, &end, expression.MustParseFeedbackTypeExpression("view"))
+	suite.Require().NoError(err)
+	suite.ElementsMatch([]string{"begin", "end"}, lo.Map(feedback, func(f Feedback, _ int) string { return f.ItemId }))
+	feedback, err = suite.GetUserFeedback(ctx, "u", &end, nil)
+	suite.Require().NoError(err)
+	suite.ElementsMatch([]string{"end", "like", "after"}, lo.Map(feedback, func(f Feedback, _ int) string { return f.ItemId }))
+}
+
 func (suite *baseTestSuite) TestFeedback() {
 	ctx := suite.T().Context()
 	// users that already exists
@@ -384,7 +405,7 @@ func (suite *baseTestSuite) TestFeedback() {
 	item.UpdateAt = time.Time{}
 	suite.Equal(Item{ItemId: "0", Labels: []any{"b"}, Timestamp: time.Date(1996, 4, 8, 10, 0, 0, 0, time.UTC)}, item)
 	// Get typed feedback by user
-	ret, err = suite.GetUserFeedback(ctx, "2", new(time.Now()),
+	ret, err = suite.GetUserFeedback(ctx, "2", nil, new(time.Now()),
 		expression.MustParseFeedbackTypeExpression(positiveFeedbackType1),
 		expression.MustParseFeedbackTypeExpression(positiveFeedbackType2))
 	suite.NoError(err)
@@ -393,7 +414,7 @@ func (suite *baseTestSuite) TestFeedback() {
 		suite.Equal("4", ret[0].ItemId)
 	}
 	// Get all feedback by user
-	ret, err = suite.GetUserFeedback(ctx, "2", new(time.Now()))
+	ret, err = suite.GetUserFeedback(ctx, "2", nil, new(time.Now()))
 	suite.NoError(err)
 	suite.Equal(2, len(ret))
 	// Get typed feedback by item
@@ -422,12 +443,12 @@ func (suite *baseTestSuite) TestFeedback() {
 	err = suite.Optimize()
 	suite.NoError(err)
 	// Get feedback by user with value filter
-	ret, err = suite.GetUserFeedback(ctx, "0", new(time.Now()),
+	ret, err = suite.GetUserFeedback(ctx, "0", nil, new(time.Now()),
 		expression.FeedbackTypeExpression{FeedbackType: positiveFeedbackType, Value: 50, ExprType: expression.Greater})
 	suite.NoError(err)
 	suite.Equal(1, len(ret))
 	suite.Equal(float64(100), ret[0].Value)
-	ret, err = suite.GetUserFeedback(ctx, "0", new(time.Now()), expression.MustParseFeedbackTypeExpression(positiveFeedbackType))
+	ret, err = suite.GetUserFeedback(ctx, "0", nil, new(time.Now()), expression.MustParseFeedbackTypeExpression(positiveFeedbackType))
 	suite.NoError(err)
 	suite.Equal(1, len(ret))
 	suite.Equal(float64(100), ret[0].Value)
@@ -445,7 +466,7 @@ func (suite *baseTestSuite) TestFeedback() {
 	suite.NoError(err)
 	err = suite.Optimize()
 	suite.NoError(err)
-	ret, err = suite.GetUserFeedback(ctx, "0", new(time.Now()), expression.MustParseFeedbackTypeExpression(positiveFeedbackType))
+	ret, err = suite.GetUserFeedback(ctx, "0", nil, new(time.Now()), expression.MustParseFeedbackTypeExpression(positiveFeedbackType))
 	suite.NoError(err)
 	suite.Equal(1, len(ret))
 	suite.Equal(float64(180), ret[0].Value)
@@ -776,7 +797,7 @@ func (suite *baseTestSuite) TestDeleteUser() {
 	suite.NoError(err)
 	_, err = suite.GetUser(ctx, "a")
 	suite.NotNil(err, "failed to delete user")
-	ret, err := suite.GetUserFeedback(ctx, "a", new(time.Now()), expression.MustParseFeedbackTypeExpression(positiveFeedbackType))
+	ret, err := suite.GetUserFeedback(ctx, "a", nil, new(time.Now()), expression.MustParseFeedbackTypeExpression(positiveFeedbackType))
 	suite.NoError(err)
 	suite.Equal(0, len(ret))
 	_, ret, err = suite.GetFeedback(ctx, "", 100, nil, new(time.Now()), positiveFeedbackType)
@@ -942,7 +963,7 @@ func (suite *baseTestSuite) TestTimeLimit() {
 			Updated:     time.Now(),
 		}}, true, true, true)
 		suite.Require().NoError(err)
-		feedback, err := suite.GetUserFeedback(ctx, "user_2", new(time.Now()), expression.MustParseFeedbackTypeExpression("type"))
+		feedback, err := suite.GetUserFeedback(ctx, "user_2", nil, new(time.Now()), expression.MustParseFeedbackTypeExpression("type"))
 		suite.Require().NoError(err)
 		suite.Require().Equal(i+1, len(feedback))
 	}
@@ -970,7 +991,7 @@ func (suite *baseTestSuite) TestTimezone() {
 	suite.NoError(err)
 	suite.Equal(3, len(feedback))
 	// get user feedback
-	feedback, err = suite.GetUserFeedback(ctx, "1", new(time.Now()))
+	feedback, err = suite.GetUserFeedback(ctx, "1", nil, new(time.Now()))
 	suite.NoError(err)
 	suite.Equal(2, len(feedback))
 	// get item feedback

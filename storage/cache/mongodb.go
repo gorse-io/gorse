@@ -182,11 +182,7 @@ func (m MongoDB) Get(ctx context.Context, name string) *ReturnValue {
 	if raw, err := r.Raw(); err != nil {
 		return &ReturnValue{err: errors.WithStack(err), exists: false}
 	} else {
-		field := raw.Lookup("value")
-		_, data, ok := field.BinaryOK()
-		if !ok {
-			return &ReturnValue{err: errors.Errorf("expected binary cache value, got %s", field.Type)}
-		}
+		_, data := raw.Lookup("value").Binary()
 		return &ReturnValue{value: data, exists: true}
 	}
 }
