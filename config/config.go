@@ -338,6 +338,7 @@ type ItemToItemConfig struct {
 	Name   string `mapstructure:"name" json:"name"`
 	Type   string `mapstructure:"type" json:"type" validate:"oneof=embedding tags users auto"`
 	Column string `mapstructure:"column" json:"column" validate:"item_expr"`
+	Score  string `mapstructure:"score" json:"score" validate:"item_expr"`
 }
 
 func (config *ItemToItemConfig) FullName() string {
@@ -349,6 +350,11 @@ func (config *ItemToItemConfig) Hash(cfg *RecommendConfig) string {
 	hash.Write([]byte(config.Name))
 	hash.Write([]byte(config.Type))
 	hash.Write([]byte(config.Column))
+	if config.Score != "" {
+		hash.Write([]byte("\x00score\x00"))
+		hash.Write([]byte(config.Score))
+		hash.Write([]byte{0})
+	}
 	if config.Type == "users" {
 		for _, expr := range cfg.DataSource.PositiveFeedbackTypes {
 			hash.Write([]byte(expr.String()))
