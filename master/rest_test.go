@@ -1127,6 +1127,10 @@ func (suite *MasterAPITestSuite) TestDumpAndRestore() {
 	_, returnFeedback, err := suite.DataClient.GetFeedback(ctx, "", len(feedback), nil, new(time.Now()))
 	suite.NoError(err)
 	if suite.Equal(len(feedback), len(returnFeedback)) {
+		for i := range returnFeedback {
+			suite.False(returnFeedback[i].UpdateAt.IsZero())
+			returnFeedback[i].UpdateAt = time.Time{}
+		}
 		suite.Equal(feedback, returnFeedback)
 	}
 	suite.NotEmpty(suite.scheduled)
@@ -1259,6 +1263,10 @@ func (suite *MasterAPITestSuite) TestExportAndImport() {
 	_, returnFeedback, err := suite.DataClient.GetFeedback(ctx, "", len(feedback), nil, new(time.Now()))
 	suite.NoError(err)
 	if suite.Equal(len(feedback), len(returnFeedback)) {
+		for i := range returnFeedback {
+			suite.False(returnFeedback[i].UpdateAt.IsZero())
+			returnFeedback[i].UpdateAt = time.Time{}
+		}
 		suite.Equal(feedback, returnFeedback)
 	}
 }
