@@ -888,6 +888,7 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 	for _, f := range feedback {
 		if users.Contains(f.UserId) && items.Contains(f.ItemId) {
 			f.Updated = f.Timestamp
+			f.UpdateAt = time.Now().UTC()
 			model := mongo.NewUpdateOneModel().
 				SetUpsert(true).
 				SetFilter(bson.M{
@@ -910,8 +911,9 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 						"updated": f.Updated,
 					},
 					"$set": bson.M{
-						"labels":  f.Labels,
-						"comment": f.Comment,
+						"labels":   f.Labels,
+						"comment":  f.Comment,
+						"updateat": f.UpdateAt,
 					},
 				})
 			}

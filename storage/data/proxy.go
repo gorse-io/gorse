@@ -77,6 +77,7 @@ func feedbackToPB(feedback []Feedback) ([]*protocol.Feedback, error) {
 			Value:        f.Value,
 			Timestamp:    timestamppb.New(f.Timestamp),
 			Updated:      timestamppb.New(f.Updated),
+			UpdateAt:     timestamppb.New(f.UpdateAt),
 			Labels:       labels,
 			Comment:      f.Comment,
 		}
@@ -100,6 +101,7 @@ func feedbackFromPB(pbFeedback []*protocol.Feedback) ([]Feedback, error) {
 			Value:        f.Value,
 			Timestamp:    f.Timestamp.AsTime(),
 			Updated:      f.Updated.AsTime(),
+			UpdateAt:     timeFromPB(f.UpdateAt),
 			Labels:       labels,
 			Comment:      f.Comment,
 		}

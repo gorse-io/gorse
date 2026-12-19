@@ -353,6 +353,10 @@ func (suite *MasterAPITestSuite) TestImportFeedback() {
 	suite.JSONEq(marshal(suite.T(), server.Success{RowAffected: 3}), w.Body.String())
 	_, feedback, err := suite.DataClient.GetFeedback(ctx, "", 100, nil, new(time.Now()))
 	suite.NoError(err)
+	for i := range feedback {
+		suite.False(feedback[i].UpdateAt.IsZero())
+		feedback[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]data.Feedback{
 		{FeedbackType: "click", UserId: "0", ItemId: "2"},
 		{FeedbackType: "read", UserId: "2", ItemId: "6"},
