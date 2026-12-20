@@ -272,6 +272,7 @@ type Feedback struct {
 	Comment       string                 `protobuf:"bytes,7,opt,name=comment,proto3" json:"comment,omitempty"`
 	Updated       *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated,proto3" json:"updated,omitempty"`
 	Labels        []byte                 `protobuf:"bytes,9,opt,name=labels,proto3" json:"labels,omitempty"`
+	UpdateAt      *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=update_at,json=updateAt,proto3" json:"update_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -365,6 +366,13 @@ func (x *Feedback) GetUpdated() *timestamppb.Timestamp {
 func (x *Feedback) GetLabels() []byte {
 	if x != nil {
 		return x.Labels
+	}
+	return nil
+}
+
+func (x *Feedback) GetUpdateAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdateAt
 	}
 	return nil
 }
@@ -1182,7 +1190,7 @@ const file_protocol_proto_rawDesc = "" +
 	"\ttimestamp\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x16\n" +
 	"\x06labels\x18\x06 \x01(\fR\x06labels\x12\x18\n" +
 	"\acomment\x18\a \x01(\tR\acomment\x127\n" +
-	"\tupdate_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bupdateAt\"\xb7\x02\n" +
+	"\tupdate_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bupdateAt\"\xf0\x02\n" +
 	"\bFeedback\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
 	"\rfeedback_type\x18\x02 \x01(\tR\ffeedbackType\x12\x17\n" +
@@ -1192,7 +1200,9 @@ const file_protocol_proto_rawDesc = "" +
 	"\ttimestamp\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x18\n" +
 	"\acomment\x18\a \x01(\tR\acomment\x124\n" +
 	"\aupdated\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\x12\x16\n" +
-	"\x06labels\x18\t \x01(\fR\x06labels\"\xe9\x01\n" +
+	"\x06labels\x18\t \x01(\fR\x06labels\x127\n" +
+	"\tupdate_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\bupdateAt\"\xe9\x01\n" +
 	"\x04Meta\x12\x16\n" +
 	"\x06config\x18\x01 \x01(\tR\x06config\x12G\n" +
 	" collaborative_filtering_model_id\x18\x03 \x01(\x03R\x1dcollaborativeFilteringModelId\x12<\n" +
@@ -1299,26 +1309,27 @@ var file_protocol_proto_depIdxs = []int32{
 	20, // 2: protocol.Item.update_at:type_name -> google.protobuf.Timestamp
 	20, // 3: protocol.Feedback.timestamp:type_name -> google.protobuf.Timestamp
 	20, // 4: protocol.Feedback.updated:type_name -> google.protobuf.Timestamp
-	0,  // 5: protocol.NodeInfo.node_type:type_name -> protocol.NodeType
-	7,  // 6: protocol.PushProgressRequest.progress:type_name -> protocol.Progress
-	20, // 7: protocol.UploadBlobRequest.timestamp:type_name -> google.protobuf.Timestamp
-	6,  // 8: protocol.Master.GetMeta:input_type -> protocol.NodeInfo
-	8,  // 9: protocol.Master.PushProgress:input_type -> protocol.PushProgressRequest
-	12, // 10: protocol.BlobStore.UploadBlob:input_type -> protocol.UploadBlobRequest
-	14, // 11: protocol.BlobStore.DownloadBlob:input_type -> protocol.DownloadBlobRequest
-	16, // 12: protocol.BlobStore.ListBlobs:input_type -> protocol.ListBlobsRequest
-	18, // 13: protocol.BlobStore.RemoveBlob:input_type -> protocol.RemoveBlobRequest
-	4,  // 14: protocol.Master.GetMeta:output_type -> protocol.Meta
-	9,  // 15: protocol.Master.PushProgress:output_type -> protocol.PushProgressResponse
-	13, // 16: protocol.BlobStore.UploadBlob:output_type -> protocol.UploadBlobResponse
-	15, // 17: protocol.BlobStore.DownloadBlob:output_type -> protocol.DownloadBlobResponse
-	17, // 18: protocol.BlobStore.ListBlobs:output_type -> protocol.ListBlobsResponse
-	19, // 19: protocol.BlobStore.RemoveBlob:output_type -> protocol.RemoveBlobResponse
-	14, // [14:20] is the sub-list for method output_type
-	8,  // [8:14] is the sub-list for method input_type
-	8,  // [8:8] is the sub-list for extension type_name
-	8,  // [8:8] is the sub-list for extension extendee
-	0,  // [0:8] is the sub-list for field type_name
+	20, // 5: protocol.Feedback.update_at:type_name -> google.protobuf.Timestamp
+	0,  // 6: protocol.NodeInfo.node_type:type_name -> protocol.NodeType
+	7,  // 7: protocol.PushProgressRequest.progress:type_name -> protocol.Progress
+	20, // 8: protocol.UploadBlobRequest.timestamp:type_name -> google.protobuf.Timestamp
+	6,  // 9: protocol.Master.GetMeta:input_type -> protocol.NodeInfo
+	8,  // 10: protocol.Master.PushProgress:input_type -> protocol.PushProgressRequest
+	12, // 11: protocol.BlobStore.UploadBlob:input_type -> protocol.UploadBlobRequest
+	14, // 12: protocol.BlobStore.DownloadBlob:input_type -> protocol.DownloadBlobRequest
+	16, // 13: protocol.BlobStore.ListBlobs:input_type -> protocol.ListBlobsRequest
+	18, // 14: protocol.BlobStore.RemoveBlob:input_type -> protocol.RemoveBlobRequest
+	4,  // 15: protocol.Master.GetMeta:output_type -> protocol.Meta
+	9,  // 16: protocol.Master.PushProgress:output_type -> protocol.PushProgressResponse
+	13, // 17: protocol.BlobStore.UploadBlob:output_type -> protocol.UploadBlobResponse
+	15, // 18: protocol.BlobStore.DownloadBlob:output_type -> protocol.DownloadBlobResponse
+	17, // 19: protocol.BlobStore.ListBlobs:output_type -> protocol.ListBlobsResponse
+	19, // 20: protocol.BlobStore.RemoveBlob:output_type -> protocol.RemoveBlobResponse
+	15, // [15:21] is the sub-list for method output_type
+	9,  // [9:15] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_protocol_proto_init() }

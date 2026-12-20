@@ -49,6 +49,7 @@ message Feedback {
   string comment = 7;
   google.protobuf.Timestamp updated = 8;
   bytes labels = 9;
+  google.protobuf.Timestamp update_at = 10;
 }
 
 enum NodeType {

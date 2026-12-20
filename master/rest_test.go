@@ -353,6 +353,10 @@ func (suite *MasterAPITestSuite) TestImportFeedback() {
 	suite.JSONEq(marshal(suite.T(), server.Success{RowAffected: 3}), w.Body.String())
 	_, feedback, err := suite.DataClient.GetFeedback(ctx, "", 100, nil, new(time.Now()))
 	suite.NoError(err)
+	for i := range feedback {
+		suite.NotZero(feedback[i].UpdateAt)
+		feedback[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]data.Feedback{
 		{FeedbackType: "click", UserId: "0", ItemId: "2"},
 		{FeedbackType: "read", UserId: "2", ItemId: "6"},
@@ -1123,6 +1127,10 @@ func (suite *MasterAPITestSuite) TestDumpAndRestore() {
 	_, returnFeedback, err := suite.DataClient.GetFeedback(ctx, "", len(feedback), nil, new(time.Now()))
 	suite.NoError(err)
 	if suite.Equal(len(feedback), len(returnFeedback)) {
+		for i := range returnFeedback {
+			suite.False(returnFeedback[i].UpdateAt.IsZero())
+			returnFeedback[i].UpdateAt = time.Time{}
+		}
 		suite.Equal(feedback, returnFeedback)
 	}
 	suite.NotEmpty(suite.scheduled)
@@ -1255,6 +1263,10 @@ func (suite *MasterAPITestSuite) TestExportAndImport() {
 	_, returnFeedback, err := suite.DataClient.GetFeedback(ctx, "", len(feedback), nil, new(time.Now()))
 	suite.NoError(err)
 	if suite.Equal(len(feedback), len(returnFeedback)) {
+		for i := range returnFeedback {
+			suite.False(returnFeedback[i].UpdateAt.IsZero())
+			returnFeedback[i].UpdateAt = time.Time{}
+		}
 		suite.Equal(feedback, returnFeedback)
 	}
 }

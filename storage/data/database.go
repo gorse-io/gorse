@@ -155,6 +155,8 @@ type Feedback struct {
 	Updated     time.Time `gorm:"column:updated" mapstructure:"updated"`
 	Labels      any       `gorm:"serializer:json" mapstructure:"labels"`
 	Comment     string    `gorm:"column:comment" mapstructure:"comment"`
+	// UpdateAt is the latest database write time, assigned by storage, not callers.
+	UpdateAt time.Time `gorm:"column:update_at" mapstructure:"-" json:"-"`
 }
 
 // SortFeedbacks sorts feedback from latest to oldest.

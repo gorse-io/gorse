@@ -299,6 +299,10 @@ func (suite *baseTestSuite) TestFeedback() {
 	suite.Equal(12, count)
 	// Get feedback
 	ret := suite.getFeedback(ctx, 3, nil, new(time.Now()), positiveFeedbackType1, positiveFeedbackType2)
+	for i := range ret {
+		suite.NotZero(ret[i].UpdateAt)
+		ret[i].UpdateAt = time.Time{}
+	}
 	suite.Equal(feedback, ret)
 	ret = suite.getFeedback(ctx, 2, nil, new(time.Now()))
 	suite.Equal(len(feedback)+2, len(ret))
@@ -310,6 +314,10 @@ func (suite *baseTestSuite) TestFeedback() {
 		WithFeedbackTypes(
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType1),
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType2)))
+	for i := range feedbackFromStream {
+		suite.NotZero(feedbackFromStream[i].UpdateAt)
+		feedbackFromStream[i].UpdateAt = time.Time{}
+	}
 	suite.ElementsMatch(feedback, feedbackFromStream)
 	feedbackFromStream = suite.getFeedbackStream(ctx, 3, WithEndTime(time.Now()))
 	suite.Equal(len(feedback)+2, len(feedbackFromStream))
@@ -322,6 +330,10 @@ func (suite *baseTestSuite) TestFeedback() {
 		WithFeedbackTypes(
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType1),
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType2)))
+	for i := range feedbackFromStream {
+		suite.NotZero(feedbackFromStream[i].UpdateAt)
+		feedbackFromStream[i].UpdateAt = time.Time{}
+	}
 	suite.Equal(feedback[1:4], feedbackFromStream)
 	feedbackFromStream = suite.getFeedbackStream(ctx, 3,
 		WithBeginItemId("2"),
@@ -331,6 +343,10 @@ func (suite *baseTestSuite) TestFeedback() {
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType1),
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType2)),
 		WithOrderByItemId())
+	for i := range feedbackFromStream {
+		suite.NotZero(feedbackFromStream[i].UpdateAt)
+		feedbackFromStream[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]Feedback{feedback[3], feedback[2], feedback[1]}, feedbackFromStream)
 	// Get items
 	err = suite.Optimize()
@@ -389,6 +405,10 @@ func (suite *baseTestSuite) TestFeedback() {
 	// Get all feedback by item
 	ret, err = suite.GetItemFeedback(ctx, "4")
 	suite.NoError(err)
+	for i := range ret {
+		suite.NotZero(ret[i].UpdateAt)
+		ret[i].UpdateAt = time.Time{}
+	}
 	suite.Equal(2, len(ret))
 	// test override
 	err = suite.BatchInsertFeedback(ctx, []Feedback{{
@@ -429,6 +449,7 @@ func (suite *baseTestSuite) TestFeedback() {
 	suite.NoError(err)
 	suite.Equal(1, len(ret))
 	suite.Equal(float64(180), ret[0].Value)
+	suite.False(ret[0].UpdateAt.IsZero())
 	suite.Equal(time.Date(1996, 3, 15, 0, 0, 0, 0, time.UTC), ret[0].Timestamp)
 	suite.Equal([]any{"not_override"}, ret[0].Labels)
 	suite.Equal("not_override", ret[0].Comment)
@@ -474,6 +495,10 @@ func (suite *baseTestSuite) TestFeedback() {
 	// check duplicate feedback
 	ret, err = suite.GetUserItemFeedback(ctx, "0", "0", "a")
 	suite.NoError(err)
+	for i := range ret {
+		suite.NotZero(ret[i].UpdateAt)
+		ret[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]Feedback{{FeedbackKey: FeedbackKey{"a", "0", "0"}, Value: 2, Timestamp: timestamp, Updated: timestamp, Comment: ""}}, ret)
 	// put duplicate feedback
 	err = suite.BatchInsertFeedback(ctx, []Feedback{
@@ -483,6 +508,10 @@ func (suite *baseTestSuite) TestFeedback() {
 	// check duplicate feedback again
 	ret, err = suite.GetUserItemFeedback(ctx, "0", "0", "a")
 	suite.NoError(err)
+	for i := range ret {
+		suite.NotZero(ret[i].UpdateAt)
+		ret[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]Feedback{{FeedbackKey: FeedbackKey{"a", "0", "0"}, Value: 1, Timestamp: timestamp, Updated: timestamp, Comment: ""}}, ret)
 }
 
@@ -798,10 +827,18 @@ func (suite *baseTestSuite) TestDeleteFeedback() {
 	// get user-item feedback
 	ret, err := suite.GetUserItemFeedback(ctx, "2", "3")
 	suite.NoError(err)
+	for i := range ret {
+		suite.NotZero(ret[i].UpdateAt)
+		ret[i].UpdateAt = time.Time{}
+	}
 	suite.ElementsMatch([]Feedback{feedbacks[0], feedbacks[1], feedbacks[2]}, ret)
 	feedbackType2 := "type2"
 	ret, err = suite.GetUserItemFeedback(ctx, "2", "3", feedbackType2)
 	suite.NoError(err)
+	for i := range ret {
+		suite.NotZero(ret[i].UpdateAt)
+		ret[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]Feedback{feedbacks[1]}, ret)
 	// delete user-item feedback
 	deleteCount, err := suite.DeleteUserItemFeedback(ctx, "2", "3")
@@ -883,10 +920,18 @@ func (suite *baseTestSuite) TestTimeLimit() {
 	}
 	_, retFeedback, err := suite.GetFeedback(ctx, "", 100, &timeLimit, new(time.Now()))
 	suite.NoError(err)
+	for i := range retFeedback {
+		suite.NotZero(retFeedback[i].UpdateAt)
+		retFeedback[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]Feedback{feedbacks[4], feedbacks[3], feedbacks[2]}, retFeedback)
 	typeFilter := "type1"
 	_, retFeedback, err = suite.GetFeedback(ctx, "", 100, &timeLimit, new(time.Now()), typeFilter)
 	suite.NoError(err)
+	for i := range retFeedback {
+		suite.NotZero(retFeedback[i].UpdateAt)
+		retFeedback[i].UpdateAt = time.Time{}
+	}
 	suite.Equal([]Feedback{feedbacks[4], feedbacks[3]}, retFeedback)
 
 	// get user feedback with time limit

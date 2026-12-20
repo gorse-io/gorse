@@ -242,6 +242,7 @@ func (d *SQLDatabase) Init() error {
 			Value        float64   `gorm:"column:value;type:float;not null;default:0"`
 			Timestamp    time.Time `gorm:"column:time_stamp;type:datetime;not null"`
 			Updated      time.Time `gorm:"column:updated;type:datetime;not null;default:'2000-01-01 00:00:00'"`
+			UpdateAt     time.Time `gorm:"column:update_at;type:datetime(6);not null;default:'1970-01-01 00:00:00'"`
 			Labels       []string  `gorm:"column:labels;type:json"`
 			Comment      string    `gorm:"column:comment;type:text;not null"`
 		}
@@ -273,6 +274,7 @@ func (d *SQLDatabase) Init() error {
 			Value        float64   `gorm:"column:value;type:float8;not null;default:0"`
 			Timestamp    time.Time `gorm:"column:time_stamp;type:timestamptz;not null"`
 			Updated      time.Time `gorm:"column:updated;type:timestamptz;not null;default:'2000-01-01 00:00:00'"`
+			UpdateAt     time.Time `gorm:"column:update_at;type:timestamptz;not null;default:'1970-01-01 00:00:00+00'"`
 			Labels       string    `gorm:"column:labels;type:json"`
 			Comment      string    `gorm:"column:comment;type:text;not null;default:''"`
 		}
@@ -298,14 +300,15 @@ func (d *SQLDatabase) Init() error {
 			Comment  string    `gorm:"column:comment;type:text;not null;default:''"`
 		}
 		type Feedback struct {
-			FeedbackType string  `gorm:"column:feedback_type;type:varchar(256);not null;primaryKey"`
-			UserId       string  `gorm:"column:user_id;type:varchar(256);not null;primaryKey;index:user_id_index"`
-			ItemId       string  `gorm:"column:item_id;type:varchar(256);not null;primaryKey;index:item_id_index"`
-			Value        float64 `gorm:"column:value;type:real;not null;default:0"`
-			Timestamp    string  `gorm:"column:time_stamp;type:datetime;not null;default:'0001-01-01'"`
-			Updated      string  `gorm:"column:updated;type:datetime;not null;default:'0001-01-01'"`
-			Labels       string  `gorm:"column:labels;type:json"`
-			Comment      string  `gorm:"column:comment;type:text;not null;default:''"`
+			FeedbackType string    `gorm:"column:feedback_type;type:varchar(256);not null;primaryKey"`
+			UserId       string    `gorm:"column:user_id;type:varchar(256);not null;primaryKey;index:user_id_index"`
+			ItemId       string    `gorm:"column:item_id;type:varchar(256);not null;primaryKey;index:item_id_index"`
+			Value        float64   `gorm:"column:value;type:real;not null;default:0"`
+			Timestamp    string    `gorm:"column:time_stamp;type:datetime;not null;default:'0001-01-01'"`
+			Updated      string    `gorm:"column:updated;type:datetime;not null;default:'0001-01-01'"`
+			UpdateAt     time.Time `gorm:"column:update_at;type:datetime;not null;default:'1970-01-01 00:00:00'"`
+			Labels       string    `gorm:"column:labels;type:json"`
+			Comment      string    `gorm:"column:comment;type:text;not null;default:''"`
 		}
 		err := d.gormDB.AutoMigrate(Users{}, Items{}, Feedback{})
 		if err != nil {
@@ -1001,7 +1004,7 @@ func (d *SQLDatabase) GetItemStream(ctx context.Context, batchSize int, timeLimi
 func (d *SQLDatabase) GetItemFeedback(ctx context.Context, itemId string, feedbackTypes ...string) ([]Feedback, error) {
 	tx := d.gormDB.WithContext(ctx)
 	tx = tx.Table(d.FeedbackTable()).
-		Select("user_id, item_id, feedback_type, value, time_stamp, updated, labels, comment")
+		Select("user_id, item_id, feedback_type, value, time_stamp, updated, update_at, labels, comment")
 	switch d.driver {
 	case SQLite:
 		tx.Where("time_stamp <= DATETIME()")
@@ -1194,7 +1197,7 @@ func (d *SQLDatabase) GetUserStream(ctx context.Context, batchSize int) (chan []
 func (d *SQLDatabase) GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
 	tx := d.gormDB.WithContext(ctx)
 	tx = tx.Table(d.FeedbackTable())
-	tx.Select("feedback_type, user_id, item_id, value, time_stamp, updated, labels, comment")
+	tx.Select("feedback_type, user_id, item_id, value, time_stamp, updated, update_at, labels, comment")
 	if endTime != nil {
 		tx.Where("time_stamp <= ?", d.convertTimeZone(endTime))
 	}
@@ -1306,6 +1309,7 @@ func (d *SQLDatabase) BatchInsertFeedback(ctx context.Context, feedback []Feedba
 				memo[lo.Tuple3[string, string, string]{f.FeedbackType, f.UserId, f.ItemId}] = struct{}{}
 				f.Timestamp = d.normalizeTimestampForWrite(f.Timestamp)
 				f.Updated = f.Timestamp
+				f.UpdateAt = time.Now().UTC()
 				rows = append(rows, f)
 			}
 		}
@@ -1315,7 +1319,7 @@ func (d *SQLDatabase) BatchInsertFeedback(ctx context.Context, feedback []Feedba
 	}
 	var updates clause.Set
 	if overwrite {
-		updates = clause.AssignmentColumns([]string{"time_stamp", "updated", "labels", "comment", "value"})
+		updates = clause.AssignmentColumns([]string{"time_stamp", "updated", "update_at", "labels", "comment", "value"})
 	} else {
 		values := make(map[string]any)
 		switch d.driver {
@@ -1325,18 +1329,21 @@ func (d *SQLDatabase) BatchInsertFeedback(ctx context.Context, feedback []Feedba
 			values["updated"] = clause.Column{Raw: true, Name: "GREATEST(updated, VALUES(updated))"}
 			values["labels"] = clause.Column{Raw: true, Name: "VALUES(labels)"}
 			values["comment"] = clause.Column{Raw: true, Name: "VALUES(comment)"}
+			values["update_at"] = clause.Column{Raw: true, Name: "VALUES(update_at)"}
 		case Postgres:
 			values["value"] = clause.Column{Raw: true, Name: fmt.Sprintf("%s.value + EXCLUDED.value", d.FeedbackTable())}
 			values["time_stamp"] = clause.Column{Raw: true, Name: fmt.Sprintf("LEAST(%s.time_stamp, EXCLUDED.time_stamp)", d.FeedbackTable())}
 			values["updated"] = clause.Column{Raw: true, Name: fmt.Sprintf("GREATEST(%s.updated, EXCLUDED.updated)", d.FeedbackTable())}
 			values["labels"] = clause.Column{Raw: true, Name: "EXCLUDED.labels"}
 			values["comment"] = clause.Column{Raw: true, Name: "EXCLUDED.comment"}
+			values["update_at"] = clause.Column{Raw: true, Name: "EXCLUDED.update_at"}
 		case SQLite:
 			values["value"] = clause.Column{Raw: true, Name: "value + excluded.value"}
 			values["time_stamp"] = clause.Column{Raw: true, Name: "MIN(time_stamp, excluded.time_stamp)"}
 			values["updated"] = clause.Column{Raw: true, Name: "MAX(updated, excluded.updated)"}
 			values["labels"] = clause.Column{Raw: true, Name: "excluded.labels"}
 			values["comment"] = clause.Column{Raw: true, Name: "excluded.comment"}
+			values["update_at"] = clause.Column{Raw: true, Name: "excluded.update_at"}
 		}
 		updates = clause.Assignments(values)
 	}
@@ -1353,7 +1360,7 @@ func (d *SQLDatabase) GetFeedback(ctx context.Context, cursor string, n int, beg
 	if err != nil {
 		return "", nil, errors.WithStack(err)
 	}
-	tx := d.gormDB.WithContext(ctx).Table(d.FeedbackTable()).Select("feedback_type, user_id, item_id, value, time_stamp, updated, labels, comment")
+	tx := d.gormDB.WithContext(ctx).Table(d.FeedbackTable()).Select("feedback_type, user_id, item_id, value, time_stamp, updated, update_at, labels, comment")
 	if len(buf) > 0 {
 		var cursorKey FeedbackKey
 		if err := jsonutil.Unmarshal(buf, &cursorKey); err != nil {
@@ -1410,7 +1417,7 @@ func (d *SQLDatabase) GetFeedbackStream(ctx context.Context, batchSize int, scan
 		// send query
 		tx := d.gormDB.WithContext(ctx).
 			Table(d.FeedbackTable()).
-			Select("feedback_type, user_id, item_id, value, time_stamp, updated, labels, comment")
+			Select("feedback_type, user_id, item_id, value, time_stamp, updated, update_at, labels, comment")
 		if len(scan.FeedbackTypes) > 0 {
 			db := d.gormDB
 			for _, feedbackType := range scan.FeedbackTypes {
@@ -1473,7 +1480,7 @@ func (d *SQLDatabase) GetFeedbackStream(ctx context.Context, batchSize int, scan
 func (d *SQLDatabase) GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error) {
 	tx := d.gormDB.WithContext(ctx)
 	tx = tx.Table(d.FeedbackTable()).
-		Select("feedback_type, user_id, item_id, value, time_stamp, updated, labels, comment")
+		Select("feedback_type, user_id, item_id, value, time_stamp, updated, update_at, labels, comment")
 	tx.Where("user_id = ? AND item_id = ?", userId, itemId)
 	if len(feedbackTypes) > 0 {
 		db := d.gormDB
