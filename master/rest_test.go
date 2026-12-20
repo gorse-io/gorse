@@ -354,7 +354,7 @@ func (suite *MasterAPITestSuite) TestImportFeedback() {
 	_, feedback, err := suite.DataClient.GetFeedback(ctx, "", 100, nil, new(time.Now()))
 	suite.NoError(err)
 	for i := range feedback {
-		suite.False(feedback[i].UpdateAt.IsZero())
+		suite.NotZero(feedback[i].UpdateAt)
 		feedback[i].UpdateAt = time.Time{}
 	}
 	suite.Equal([]data.Feedback{
