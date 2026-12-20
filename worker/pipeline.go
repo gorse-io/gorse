@@ -40,6 +40,7 @@ import (
 	"go.uber.org/atomic"
 	"go.uber.org/zap"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"modernc.org/strutil"
 )
 
@@ -349,7 +350,7 @@ func (p *Pipeline) buildReadBloomFilter(ctx context.Context, userId string, reco
 	}
 	raw, err := proto.Marshal(&protocol.ReadBloomFilter{
 		// Overlap the snapshot to cover clock skew and writes still in flight.
-		CutoffTime: recommender.FeedbackCutoff().Add(-p.Config.Server.ClockError).UnixMilli(),
+		CutoffTime: timestamppb.New(recommender.FeedbackCutoff().Add(-p.Config.Server.ClockError)),
 		Filter:     buf,
 	})
 	if err != nil {

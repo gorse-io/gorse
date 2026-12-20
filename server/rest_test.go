@@ -37,6 +37,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const apiKey = "test_api_key"
@@ -1547,7 +1548,7 @@ func (suite *ServerTestSuite) TestUserToUser() {
 func (suite *ServerTestSuite) TestFeedbackPreservesReadBloomFilter() {
 	ctx := suite.T().Context()
 	cutoff := time.Now().Add(-time.Hour)
-	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli()})
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.New(cutoff)})
 	suite.Require().NoError(err)
 	key := cache.Key(cache.ReadBloomFilter, "a")
 	suite.Require().NoError(suite.CacheClient.Set(ctx, cache.Bytes(key, raw)))

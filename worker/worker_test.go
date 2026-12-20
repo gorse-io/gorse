@@ -243,15 +243,16 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	delayed, err := suite.DataClient.GetUserItemFeedback(ctx, "a", "future")
 	suite.Require().NoError(err)
 	suite.Require().Len(delayed, 1)
-	start := time.Now().Add(-suite.Config.Server.ClockError).UnixMilli()
+	start := time.Now().Add(-suite.Config.Server.ClockError)
 	suite.Recommend(ctx, []data.User{{UserId: "a"}, {UserId: "b"}}, nil)
-	end := time.Now().Add(-suite.Config.Server.ClockError).UnixMilli()
+	end := time.Now().Add(-suite.Config.Server.ClockError)
 
 	rawA, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, "a")).Bytes()
 	suite.Require().NoError(err)
 	var cachedA protocol.ReadBloomFilter
 	suite.Require().NoError(proto.Unmarshal(rawA, &cachedA))
-	suite.Equal(delayed[0].UpdateAt.Add(-suite.Config.Server.ClockError).UnixMilli(), cachedA.CutoffTime)
+	cutoff := cachedA.CutoffTime.AsTime()
+	suite.Equal(delayed[0].UpdateAt.UTC().Add(-suite.Config.Server.ClockError), cutoff)
 	var filterA bloom.BloomFilter
 	suite.Require().NoError(filterA.UnmarshalBinary(cachedA.Filter))
 	suite.True(filterA.TestString("seen"))
@@ -261,7 +262,7 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	suite.False(filterA.TestString("future"))
 
 	// A delayed write becomes visible without rebuilding or invalidating the filter.
-	feedback, err := suite.DataClient.GetUserFeedback(ctx, "a", new(time.UnixMilli(cachedA.CutoffTime)), &delayed[0].Timestamp)
+	feedback, err := suite.DataClient.GetUserFeedback(ctx, "a", &cutoff, &delayed[0].Timestamp)
 	suite.Require().NoError(err)
 	suite.Contains(lo.Map(feedback, func(f data.Feedback, _ int) string { return f.ItemId }), "future")
 
@@ -269,8 +270,8 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	suite.Require().NoError(err)
 	var cachedB protocol.ReadBloomFilter
 	suite.Require().NoError(proto.Unmarshal(rawB, &cachedB))
-	suite.Require().GreaterOrEqual(cachedB.CutoffTime, start)
-	suite.Require().LessOrEqual(cachedB.CutoffTime, end)
+	suite.Require().GreaterOrEqual(cachedB.CutoffTime.AsTime(), start)
+	suite.Require().LessOrEqual(cachedB.CutoffTime.AsTime(), end)
 	var filterB bloom.BloomFilter
 	suite.Require().NoError(filterB.UnmarshalBinary(cachedB.Filter))
 	suite.False(filterB.TestString("seen"))

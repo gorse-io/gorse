@@ -128,7 +128,11 @@ func loadReadBloomFilter(ctx context.Context, client cache.Database, userId stri
 		return nil, nil
 	}
 	var cached protocol.ReadBloomFilter
-	if proto.Unmarshal(raw, &cached) != nil || cached.CutoffTime <= 0 || cached.CutoffTime > now.UnixMilli() {
+	if proto.Unmarshal(raw, &cached) != nil || cached.CutoffTime == nil {
+		return nil, nil
+	}
+	cutoff := cached.CutoffTime.AsTime()
+	if !cutoff.After(time.Unix(0, 0)) || cutoff.After(now) {
 		return nil, nil
 	}
 	// The decoder allocates the declared bitset before reading its contents.
@@ -145,7 +149,7 @@ func loadReadBloomFilter(ctx context.Context, client cache.Database, userId stri
 	if filter.UnmarshalBinary(buf) != nil {
 		return nil, nil
 	}
-	return &filter, new(time.UnixMilli(cached.CutoffTime))
+	return &filter, &cutoff
 }
 
 func (r *Recommender) isExcluded(itemId string) bool {

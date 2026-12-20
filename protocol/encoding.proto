@@ -18,6 +18,8 @@ option go_package = "github.com/gorse-io/gorse/protocol";
 
 package protocol;
 
+import "google/protobuf/timestamp.proto";
+
 enum TensorDType {
   FLOAT32 = 0;
   FLOAT16 = 1;
@@ -37,6 +39,6 @@ message LatentFactor {
 }
 
 message ReadBloomFilter {
-  int64 cutoff_time = 1; // Feedback query cutoff in Unix milliseconds.
+  google.protobuf.Timestamp cutoff_time = 1;
   bytes filter = 2;
 }

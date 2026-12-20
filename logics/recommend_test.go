@@ -31,6 +31,7 @@ import (
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type RecommenderTestSuite struct {
@@ -87,9 +88,7 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 		{UserId: user, ItemId: "old", FeedbackType: "view", Timestamp: old},
 		{UserId: user, ItemId: "negative", FeedbackType: "dislike", Timestamp: old},
 	}, true, true, true))
-	// The cached cutoff has millisecond precision. Keep the first writes strictly before it.
-	time.Sleep(time.Millisecond)
-	cutoff := time.Now().UTC().Truncate(time.Millisecond)
+	cutoff := time.Now().UTC()
 	suite.Require().NoError(suite.dataClient.BatchInsertFeedback(ctx, []data.Feedback{
 		{UserId: user, ItemId: "backfill", FeedbackType: "view", Timestamp: old},
 		{UserId: user, ItemId: "recent", FeedbackType: "like", Timestamp: time.Now()},
@@ -100,7 +99,7 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	filter.AddString("negative")
 	buf, err := filter.MarshalBinary()
 	suite.Require().NoError(err)
-	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli(), Filter: buf})
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.New(cutoff), Filter: buf})
 	suite.Require().NoError(err)
 	key := cache.Key(cache.ReadBloomFilter, user)
 	suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(key, raw)))
@@ -132,11 +131,13 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	suite.True(r.isExcluded("negative"))
 
 	cfg.Replacement.EnableReplacement = false
-	badFilter, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli(), Filter: make([]byte, 24)})
+	badFilter, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.New(cutoff), Filter: make([]byte, 24)})
 	suite.Require().NoError(err)
-	future, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: time.Now().Add(time.Hour).UnixMilli(), Filter: buf})
+	future, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.New(time.Now().Add(time.Hour)), Filter: buf})
 	suite.Require().NoError(err)
-	for _, invalid := range [][]byte{[]byte("invalid"), badFilter, future} {
+	missing, err := proto.Marshal(&protocol.ReadBloomFilter{Filter: buf})
+	suite.Require().NoError(err)
+	for _, invalid := range [][]byte{[]byte("invalid"), badFilter, future, missing} {
 		suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(key, invalid)))
 		r, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, user, nil)
 		suite.Require().NoError(err)
@@ -184,13 +185,12 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
 	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
 
-	// The source must predate the millisecond cutoff to be absent from incremental feedback.
-	time.Sleep(time.Millisecond)
+	// The source predates the filter and is absent from incremental feedback.
 	filter := bloom.NewWithEstimates(8, 0.01)
 	filter.AddString("source")
 	buf, err := filter.MarshalBinary()
 	suite.Require().NoError(err)
-	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: time.Now().UnixMilli(), Filter: buf})
+	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.Now(), Filter: buf})
 	suite.Require().NoError(err)
 	suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, "embedding_user"), raw)))
 	recommender, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, "embedding_user", []string{"movie"})
