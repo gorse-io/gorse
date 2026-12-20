@@ -348,7 +348,8 @@ func (p *Pipeline) buildReadBloomFilter(ctx context.Context, userId string, reco
 		return err
 	}
 	raw, err := proto.Marshal(&protocol.ReadBloomFilter{
-		CutoffTime: recommender.FeedbackCutoff().UnixMilli(),
+		// Overlap the snapshot to cover clock skew and writes still in flight.
+		CutoffTime: recommender.FeedbackCutoff().Add(-p.Config.Server.ClockError).UnixMilli(),
 		Filter:     buf,
 	})
 	if err != nil {

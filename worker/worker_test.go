@@ -240,16 +240,18 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 		{FeedbackType: "other", UserId: "b", ItemId: "other"},
 	}, true, true, true)
 	suite.Require().NoError(err)
-	start := time.Now().UnixMilli()
+	delayed, err := suite.DataClient.GetUserItemFeedback(ctx, "a", "future")
+	suite.Require().NoError(err)
+	suite.Require().Len(delayed, 1)
+	start := time.Now().Add(-suite.Config.Server.ClockError).UnixMilli()
 	suite.Recommend(ctx, []data.User{{UserId: "a"}, {UserId: "b"}}, nil)
-	end := time.Now().UnixMilli()
+	end := time.Now().Add(-suite.Config.Server.ClockError).UnixMilli()
 
 	rawA, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, "a")).Bytes()
 	suite.Require().NoError(err)
 	var cachedA protocol.ReadBloomFilter
 	suite.Require().NoError(proto.Unmarshal(rawA, &cachedA))
-	suite.Require().GreaterOrEqual(cachedA.CutoffTime, start)
-	suite.Require().LessOrEqual(cachedA.CutoffTime, end)
+	suite.Equal(delayed[0].UpdateAt.Add(-suite.Config.Server.ClockError).UnixMilli(), cachedA.CutoffTime)
 	var filterA bloom.BloomFilter
 	suite.Require().NoError(filterA.UnmarshalBinary(cachedA.Filter))
 	suite.True(filterA.TestString("seen"))
@@ -257,6 +259,11 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	suite.True(filterA.TestString("disliked"))
 	suite.False(filterA.TestString("other"))
 	suite.False(filterA.TestString("future"))
+
+	// A delayed write becomes visible without rebuilding or invalidating the filter.
+	feedback, err := suite.DataClient.GetUserFeedback(ctx, "a", new(time.UnixMilli(cachedA.CutoffTime)), &delayed[0].Timestamp)
+	suite.Require().NoError(err)
+	suite.Contains(lo.Map(feedback, func(f data.Feedback, _ int) string { return f.ItemId }), "future")
 
 	rawB, err := suite.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, "b")).Bytes()
 	suite.Require().NoError(err)

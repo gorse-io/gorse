@@ -355,7 +355,7 @@ func (suite *MasterAPITestSuite) TestImportFeedback() {
 	suite.JSONEq(marshal(suite.T(), server.Success{RowAffected: 3}), w.Body.String())
 	raw, err := suite.CacheClient.Get(ctx, key).Bytes()
 	suite.Require().NoError(err)
-	suite.Empty(raw)
+	suite.Equal([]byte("previous filter"), raw)
 	_, feedback, err := suite.DataClient.GetFeedback(ctx, "", 100, nil, new(time.Now()))
 	suite.NoError(err)
 	for i := range feedback {

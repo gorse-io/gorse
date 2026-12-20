@@ -75,7 +75,7 @@ func (suite *RecommenderTestSuite) TearDownSuite() {
 func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	ctx := suite.T().Context()
 	const user = "bloom-user"
-	cutoff := time.Now().UTC().Add(-time.Hour).Truncate(time.Millisecond)
+	old := time.Now().UTC().Add(-time.Hour)
 	cfg := config.RecommendConfig{
 		CacheSize: 10,
 		DataSource: config.DataSourceConfig{
@@ -84,10 +84,15 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 		Fallback: config.FallbackConfig{Recommenders: []string{CollaborativeRecommender}},
 	}
 	suite.Require().NoError(suite.dataClient.BatchInsertFeedback(ctx, []data.Feedback{
-		{UserId: user, ItemId: "old", FeedbackType: "view", Timestamp: cutoff.Add(-time.Hour)},
-		{UserId: user, ItemId: "negative", FeedbackType: "dislike", Timestamp: cutoff.Add(-time.Minute)},
-		{UserId: user, ItemId: "boundary", FeedbackType: "view", Timestamp: cutoff},
-		{UserId: user, ItemId: "recent", FeedbackType: "like", Timestamp: cutoff.Add(time.Minute)},
+		{UserId: user, ItemId: "old", FeedbackType: "view", Timestamp: old},
+		{UserId: user, ItemId: "negative", FeedbackType: "dislike", Timestamp: old},
+	}, true, true, true))
+	// The cached cutoff has millisecond precision. Keep the first writes strictly before it.
+	time.Sleep(time.Millisecond)
+	cutoff := time.Now().UTC().Truncate(time.Millisecond)
+	suite.Require().NoError(suite.dataClient.BatchInsertFeedback(ctx, []data.Feedback{
+		{UserId: user, ItemId: "backfill", FeedbackType: "view", Timestamp: old},
+		{UserId: user, ItemId: "recent", FeedbackType: "like", Timestamp: time.Now()},
 		{UserId: user, ItemId: "future", FeedbackType: "view", Timestamp: time.Now().Add(time.Hour)},
 	}, true, true, true))
 	filter := bloom.NewWithEstimates(8, 0.01)
@@ -100,7 +105,7 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	key := cache.Key(cache.ReadBloomFilter, user)
 	suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(key, raw)))
 	suite.Require().NoError(suite.cacheClient.AddScores(ctx, cache.Recommend, user, []cache.Score{
-		{Id: "old", Score: 4}, {Id: "recent", Score: 3}, {Id: "boundary", Score: 2}, {Id: "first", Score: 1},
+		{Id: "old", Score: 4}, {Id: "recent", Score: 3}, {Id: "backfill", Score: 2}, {Id: "first", Score: 1},
 	}))
 	suite.Require().NoError(suite.cacheClient.AddScores(ctx, cache.CollaborativeFiltering, user, []cache.Score{
 		{Id: "negative", Score: 4}, {Id: "recent", Score: 3}, {Id: "first", Score: 2}, {Id: "future", Score: 1},
@@ -109,7 +114,7 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	r, err := NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, user, nil)
 	suite.Require().NoError(err)
 	suite.Len(r.UserFeedback(), 2)
-	suite.ElementsMatch([]string{"boundary", "recent"}, r.ExcludeSet().ToSlice())
+	suite.ElementsMatch([]string{"backfill", "recent"}, r.ExcludeSet().ToSlice())
 	scores, err := r.Recommend(ctx, 2)
 	suite.Require().NoError(err)
 	suite.Equal([]string{"first", "future"}, cache.ConvertDocumentsToValues(scores))
@@ -179,7 +184,8 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
 	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
 
-	// The source predates the filter and is absent from incremental feedback.
+	// The source must predate the millisecond cutoff to be absent from incremental feedback.
+	time.Sleep(time.Millisecond)
 	filter := bloom.NewWithEstimates(8, 0.01)
 	filter.AddString("source")
 	buf, err := filter.MarshalBinary()

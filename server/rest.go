@@ -37,7 +37,6 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/logics"
-	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
@@ -49,7 +48,6 @@ import (
 	"github.com/swaggest/swgui/v5emb"
 	"go.opentelemetry.io/contrib/instrumentation/github.com/emicklei/go-restful/otelrestful"
 	"go.uber.org/zap"
-	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -1074,9 +1072,6 @@ func (s *RestServer) getRecommend(request *restful.Request, response *restful.Re
 				return
 			}
 		}
-		if len(results) > 0 {
-			s.invalidateBackfilledFeedback(ctx, userId, startTime.Add(writeBackDelay))
-		}
 	}
 	// Send result
 	if apiVersion == "2" {
@@ -1482,7 +1477,6 @@ func (s *RestServer) deleteUser(request *restful.Request, response *restful.Resp
 		InternalServerError(response, err)
 		return
 	}
-	s.invalidateReadBloomFilter(ctx, userId)
 	Ok(response, Success{RowAffected: 1})
 }
 
@@ -1975,25 +1969,6 @@ func (f Feedback) ToDataFeedback() (data.Feedback, error) {
 	return feedback, nil
 }
 
-func (s *RestServer) invalidateReadBloomFilter(ctx context.Context, userId string) {
-	if err := s.CacheClient.Delete(ctx, cache.Key(cache.ReadBloomFilter, userId)); err != nil {
-		log.Logger().Error("failed to invalidate read Bloom filter", zap.String("user_id", userId), zap.Error(err))
-	}
-}
-
-// Backdated feedback can fall outside the next incremental query.
-func (s *RestServer) invalidateBackfilledFeedback(ctx context.Context, userId string, earliest time.Time) {
-	raw, err := s.CacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, userId)).Bytes()
-	if err == nil && len(raw) == 0 {
-		return
-	}
-	var cached protocol.ReadBloomFilter
-	if err != nil || proto.Unmarshal(raw, &cached) != nil || earliest.Unix() <= time.UnixMilli(cached.CutoffTime).Unix() {
-		// Include the cutoff second because MySQL truncates feedback timestamps.
-		s.invalidateReadBloomFilter(ctx, userId)
-	}
-}
-
 func (s *RestServer) insertFeedback(overwrite bool) func(request *restful.Request, response *restful.Response) {
 	return func(request *restful.Request, response *restful.Response) {
 		ctx := context.Background()
@@ -2009,17 +1984,15 @@ func (s *RestServer) insertFeedback(overwrite bool) func(request *restful.Reques
 		// parse datetime
 		var err error
 		feedback := make([]data.Feedback, len(feedbackLiterTime))
-		earliest := make(map[string]time.Time)
+		users := mapset.NewSet[string]()
 		items := mapset.NewSet[string]()
 		for i := range feedback {
+			users.Add(feedbackLiterTime[i].UserId)
 			items.Add(feedbackLiterTime[i].ItemId)
 			feedback[i], err = feedbackLiterTime[i].ToDataFeedback()
 			if err != nil {
 				BadRequest(response, err)
 				return
-			}
-			if t, ok := earliest[feedback[i].UserId]; !ok || feedback[i].Timestamp.Before(t) {
-				earliest[feedback[i].UserId] = feedback[i].Timestamp
 			}
 			if err = data.ValidateLabels(feedback[i].Labels); err != nil {
 				BadRequest(response, err)
@@ -2035,7 +2008,7 @@ func (s *RestServer) insertFeedback(overwrite bool) func(request *restful.Reques
 			}
 		}
 		if s.Config.Server.AutoInsertUser {
-			if err = s.checkUserCountLimit(ctx, lo.Keys(earliest)); err != nil {
+			if err = s.checkUserCountLimit(ctx, users.ToSlice()); err != nil {
 				TooManyRequests(response, err)
 				return
 			}
@@ -2054,9 +2027,8 @@ func (s *RestServer) insertFeedback(overwrite bool) func(request *restful.Reques
 			InternalServerError(response, err)
 			return
 		}
-		values := make([]cache.Value, 0, len(earliest)+items.Cardinality())
-		for userId, timestamp := range earliest {
-			s.invalidateBackfilledFeedback(ctx, userId, timestamp)
+		values := make([]cache.Value, 0, users.Cardinality()+items.Cardinality())
+		for _, userId := range users.ToSlice() {
 			values = append(values, cache.Time(cache.Key(cache.LastModifyUserTime, userId), time.Now()))
 		}
 		for _, itemId := range items.ToSlice() {
@@ -2144,9 +2116,6 @@ func (s *RestServer) deleteUserItemFeedback(request *restful.Request, response *
 	if deleteCount, err := s.DataClient.DeleteUserItemFeedback(ctx, userId, itemId); err != nil {
 		InternalServerError(response, err)
 	} else {
-		if deleteCount > 0 {
-			s.invalidateReadBloomFilter(ctx, userId)
-		}
 		Ok(response, Success{RowAffected: deleteCount})
 	}
 }
@@ -2181,9 +2150,6 @@ func (s *RestServer) deleteTypedUserItemFeedback(request *restful.Request, respo
 	if deleteCount, err := s.DataClient.DeleteUserItemFeedback(ctx, userId, itemId, feedbackType); err != nil {
 		InternalServerError(response, err)
 	} else {
-		if deleteCount > 0 {
-			s.invalidateReadBloomFilter(ctx, userId)
-		}
 		Ok(response, Success{deleteCount})
 	}
 }

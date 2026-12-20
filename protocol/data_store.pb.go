@@ -1742,7 +1742,7 @@ type GetUserFeedbackRequest struct {
 	UserId        string                    `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
 	EndTime       *timestamppb.Timestamp    `protobuf:"bytes,2,opt,name=end_time,json=endTime,proto3" json:"end_time,omitempty"`
 	FeedbackTypes []*FeedbackTypeExpression `protobuf:"bytes,3,rep,name=feedback_types,json=feedbackTypes,proto3" json:"feedback_types,omitempty"`
-	BeginTime     *timestamppb.Timestamp    `protobuf:"bytes,4,opt,name=begin_time,json=beginTime,proto3" json:"begin_time,omitempty"`
+	UpdateAfter   *timestamppb.Timestamp    `protobuf:"bytes,4,opt,name=update_after,json=updateAfter,proto3" json:"update_after,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1798,9 +1798,9 @@ func (x *GetUserFeedbackRequest) GetFeedbackTypes() []*FeedbackTypeExpression {
 	return nil
 }
 
-func (x *GetUserFeedbackRequest) GetBeginTime() *timestamppb.Timestamp {
+func (x *GetUserFeedbackRequest) GetUpdateAfter() *timestamppb.Timestamp {
 	if x != nil {
-		return x.BeginTime
+		return x.UpdateAfter
 	}
 	return nil
 }
@@ -2945,13 +2945,12 @@ const file_data_store_proto_rawDesc = "" +
 	"\x01n\x18\x02 \x01(\x05R\x01n\"P\n" +
 	"\x10GetUsersResponse\x12\x16\n" +
 	"\x06cursor\x18\x01 \x01(\tR\x06cursor\x12$\n" +
-	"\x05users\x18\x02 \x03(\v2\x0e.protocol.UserR\x05users\"\xec\x01\n" +
+	"\x05users\x18\x02 \x03(\v2\x0e.protocol.UserR\x05users\"\xf0\x01\n" +
 	"\x16GetUserFeedbackRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x125\n" +
 	"\bend_time\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\aendTime\x12G\n" +
-	"\x0efeedback_types\x18\x03 \x03(\v2 .protocol.FeedbackTypeExpressionR\rfeedbackTypes\x129\n" +
-	"\n" +
-	"begin_time\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\tbeginTime\"\x97\x01\n" +
+	"\x0efeedback_types\x18\x03 \x03(\v2 .protocol.FeedbackTypeExpressionR\rfeedbackTypes\x12=\n" +
+	"\fupdate_after\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vupdateAfter\"\x97\x01\n" +
 	"\x1aGetUserItemFeedbackRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x17\n" +
 	"\aitem_id\x18\x02 \x01(\tR\x06itemId\x12G\n" +
@@ -3157,7 +3156,7 @@ var file_data_store_proto_depIdxs = []int32{
 	58, // 19: protocol.GetUsersResponse.users:type_name -> protocol.User
 	56, // 20: protocol.GetUserFeedbackRequest.end_time:type_name -> google.protobuf.Timestamp
 	1,  // 21: protocol.GetUserFeedbackRequest.feedback_types:type_name -> protocol.FeedbackTypeExpression
-	56, // 22: protocol.GetUserFeedbackRequest.begin_time:type_name -> google.protobuf.Timestamp
+	56, // 22: protocol.GetUserFeedbackRequest.update_after:type_name -> google.protobuf.Timestamp
 	1,  // 23: protocol.GetUserItemFeedbackRequest.feedback_types:type_name -> protocol.FeedbackTypeExpression
 	59, // 24: protocol.BatchInsertFeedbackRequest.feedback:type_name -> protocol.Feedback
 	56, // 25: protocol.GetFeedbackRequest.begin_time:type_name -> google.protobuf.Timestamp

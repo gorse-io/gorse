@@ -178,9 +178,7 @@ func (db *MongoDB) Init() error {
 		return errors.WithStack(err)
 	}
 	_, err = d.Collection(db.FeedbackTable()).Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.M{
-			"feedbackkey.userid": 1,
-		},
+		Keys: bson.D{{Key: "feedbackkey.userid", Value: 1}, {Key: "updateat", Value: 1}},
 	})
 	if err != nil {
 		return errors.WithStack(err)
@@ -781,22 +779,18 @@ func (db *MongoDB) GetUserStream(ctx context.Context, batchSize int) (chan []Use
 }
 
 // GetUserFeedback returns feedback of a user from MongoDB.
-func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, beginTime, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
+func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, updateAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
 	c := db.client.Database(db.dbName).Collection(db.FeedbackTable())
 	var r *mongo.Cursor
 	var err error
 	filter := bson.M{
 		"feedbackkey.userid": bson.M{"$eq": userId},
 	}
-	if beginTime != nil || endTime != nil {
-		timestamp := bson.M{}
-		if beginTime != nil {
-			timestamp["$gte"] = *beginTime
-		}
-		if endTime != nil {
-			timestamp["$lte"] = *endTime
-		}
-		filter["timestamp"] = timestamp
+	if updateAfter != nil {
+		filter["updateat"] = bson.M{"$gte": *updateAfter}
+	}
+	if endTime != nil {
+		filter["timestamp"] = bson.M{"$lte": *endTime}
 	}
 	if len(feedbackTypes) > 0 {
 		var conditions []bson.M
@@ -819,7 +813,7 @@ func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, beginTime
 		feedback.Labels = unpack(feedback.Labels)
 		feedbacks = append(feedbacks, feedback)
 	}
-	return feedbacks, nil
+	return feedbacks, errors.WithStack(r.Err())
 }
 
 // BatchInsertFeedback returns multiple feedback into MongoDB.

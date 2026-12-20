@@ -237,12 +237,12 @@ func (d *SQLDatabase) Init() error {
 		}
 		type Feedback struct {
 			FeedbackType string    `gorm:"column:feedback_type;type:varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin not null;primaryKey"`
-			UserId       string    `gorm:"column:user_id;type:varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin not null;primaryKey;index:user_id"`
+			UserId       string    `gorm:"column:user_id;type:varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin not null;primaryKey;index:feedback_user_update_at"`
 			ItemId       string    `gorm:"column:item_id;type:varchar(256) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin not null;primaryKey;index:item_id"`
 			Value        float64   `gorm:"column:value;type:float;not null;default:0"`
 			Timestamp    time.Time `gorm:"column:time_stamp;type:datetime;not null"`
 			Updated      time.Time `gorm:"column:updated;type:datetime;not null;default:'2000-01-01 00:00:00'"`
-			UpdateAt     time.Time `gorm:"column:update_at;type:datetime(6);not null;default:'1970-01-01 00:00:00'"`
+			UpdateAt     time.Time `gorm:"column:update_at;type:datetime(6);not null;default:'1970-01-01 00:00:00';index:feedback_user_update_at"`
 			Labels       []string  `gorm:"column:labels;type:json"`
 			Comment      string    `gorm:"column:comment;type:text;not null"`
 		}
@@ -269,12 +269,12 @@ func (d *SQLDatabase) Init() error {
 		}
 		type Feedback struct {
 			FeedbackType string    `gorm:"column:feedback_type;type:varchar(256) COLLATE \"C\";not null;primaryKey"`
-			UserId       string    `gorm:"column:user_id;type:varchar(256) COLLATE \"C\";not null;primaryKey;index:user_id_index"`
+			UserId       string    `gorm:"column:user_id;type:varchar(256) COLLATE \"C\";not null;primaryKey;index:feedback_user_update_at"`
 			ItemId       string    `gorm:"column:item_id;type:varchar(256) COLLATE \"C\";not null;primaryKey;index:item_id_index"`
 			Value        float64   `gorm:"column:value;type:float8;not null;default:0"`
 			Timestamp    time.Time `gorm:"column:time_stamp;type:timestamptz;not null"`
 			Updated      time.Time `gorm:"column:updated;type:timestamptz;not null;default:'2000-01-01 00:00:00'"`
-			UpdateAt     time.Time `gorm:"column:update_at;type:timestamptz;not null;default:'1970-01-01 00:00:00+00'"`
+			UpdateAt     time.Time `gorm:"column:update_at;type:timestamptz;not null;default:'1970-01-01 00:00:00+00';index:feedback_user_update_at"`
 			Labels       string    `gorm:"column:labels;type:json"`
 			Comment      string    `gorm:"column:comment;type:text;not null;default:''"`
 		}
@@ -301,12 +301,12 @@ func (d *SQLDatabase) Init() error {
 		}
 		type Feedback struct {
 			FeedbackType string    `gorm:"column:feedback_type;type:varchar(256);not null;primaryKey"`
-			UserId       string    `gorm:"column:user_id;type:varchar(256);not null;primaryKey;index:user_id_index"`
+			UserId       string    `gorm:"column:user_id;type:varchar(256);not null;primaryKey;index:feedback_user_update_at"`
 			ItemId       string    `gorm:"column:item_id;type:varchar(256);not null;primaryKey;index:item_id_index"`
 			Value        float64   `gorm:"column:value;type:real;not null;default:0"`
 			Timestamp    string    `gorm:"column:time_stamp;type:datetime;not null;default:'0001-01-01'"`
 			Updated      string    `gorm:"column:updated;type:datetime;not null;default:'0001-01-01'"`
-			UpdateAt     time.Time `gorm:"column:update_at;type:datetime;not null;default:'1970-01-01 00:00:00'"`
+			UpdateAt     time.Time `gorm:"column:update_at;type:datetime;not null;default:'1970-01-01 00:00:00';index:feedback_user_update_at"`
 			Labels       string    `gorm:"column:labels;type:json"`
 			Comment      string    `gorm:"column:comment;type:text;not null;default:''"`
 		}
@@ -1193,18 +1193,18 @@ func (d *SQLDatabase) GetUserStream(ctx context.Context, batchSize int) (chan []
 	return userChan, errChan
 }
 
-// GetUserFeedback returns feedback of a user from MySQL.
-func (d *SQLDatabase) GetUserFeedback(ctx context.Context, userId string, beginTime, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
+// GetUserFeedback returns feedback of a user.
+func (d *SQLDatabase) GetUserFeedback(ctx context.Context, userId string, updateAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
 	tx := d.gormDB.WithContext(ctx)
 	tx = tx.Table(d.FeedbackTable())
 	tx.Select("feedback_type, user_id, item_id, value, time_stamp, updated, update_at, labels, comment")
-	if beginTime != nil {
-		tx.Where("time_stamp >= ?", d.convertTimeZone(beginTime))
+	tx.Where("user_id = ?", userId)
+	if updateAfter != nil {
+		tx.Where("update_at >= ?", d.convertTimeZone(updateAfter))
 	}
 	if endTime != nil {
 		tx.Where("time_stamp <= ?", d.convertTimeZone(endTime))
 	}
-	tx.Where("user_id = ?", userId)
 	if len(feedbackTypes) > 0 {
 		db := d.gormDB
 		for _, feedbackType := range feedbackTypes {
@@ -1225,7 +1225,7 @@ func (d *SQLDatabase) GetUserFeedback(ctx context.Context, userId string, beginT
 		}
 		feedbacks = append(feedbacks, feedback)
 	}
-	return feedbacks, nil
+	return feedbacks, errors.WithStack(result.Err())
 }
 
 // BatchInsertFeedback insert a batch feedback into MySQL.

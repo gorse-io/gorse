@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,15 +68,31 @@ type RecommenderFunc func(ctx context.Context) ([]cache.Score, string, error)
 
 func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, dataClient data.Database, vectorClient vectors.Database, online bool, userId string, categories []string) (*Recommender, error) {
 	ctx := context.Background()
-	cutoff := time.Now()
-	var beginTime *time.Time
+	now := time.Now()
+	var updateAfter, endTime *time.Time
 	var readFilter *bloom.BloomFilter
-	if online && !config.Replacement.EnableReplacement && cacheClient != nil {
-		readFilter, beginTime = loadReadBloomFilter(ctx, cacheClient, userId, cutoff)
+	if online {
+		endTime = &now
+		if !config.Replacement.EnableReplacement && cacheClient != nil {
+			readFilter, updateAfter = loadReadBloomFilter(ctx, cacheClient, userId, now)
+		}
 	}
-	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, beginTime, &cutoff)
+	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, updateAfter, endTime)
 	if err != nil {
 		return nil, errors.WithStack(err)
+	}
+	cutoff := now
+	if !online {
+		// Keep delayed writes out of the snapshot but within the next UpdateAt query.
+		userFeedback = slices.DeleteFunc(userFeedback, func(f data.Feedback) bool {
+			if !f.Timestamp.After(now) {
+				return false
+			}
+			if f.UpdateAt.Before(cutoff) {
+				cutoff = f.UpdateAt
+			}
+			return true
+		})
 	}
 	excludeSet := mapset.NewSet[string]()
 	coldstart := true

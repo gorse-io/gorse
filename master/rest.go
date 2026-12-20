@@ -1598,24 +1598,6 @@ func (m *Master) importExportItems(response http.ResponseWriter, request *http.R
 	}
 }
 
-func (m *Master) importFeedback(ctx context.Context, feedbacks []data.Feedback, insertUser, insertItem bool) error {
-	if err := m.DataClient.BatchInsertFeedback(ctx, feedbacks, insertUser, insertItem, true); err != nil {
-		return err
-	}
-	// Imports can predate any cutoff. Clear affected filters in one cache batch.
-	if m.CacheClient != nil {
-		users := mapset.NewSet[string]()
-		var values []cache.Value
-		for _, feedback := range feedbacks {
-			if users.Add(feedback.UserId) {
-				values = append(values, cache.Bytes(cache.Key(cache.ReadBloomFilter, feedback.UserId), nil))
-			}
-		}
-		return m.CacheClient.Set(ctx, values...)
-	}
-	return nil
-}
-
 func (m *Master) importExportFeedback(response http.ResponseWriter, request *http.Request) {
 	ctx := context.Background()
 	if request != nil {
@@ -1705,7 +1687,9 @@ func (m *Master) importExportFeedback(response http.ResponseWriter, request *htt
 			// batch insert
 			if len(feedbacks) == batchSize {
 				// batch insert to data store
-				err = m.importFeedback(ctx, feedbacks, m.Config.Server.AutoInsertUser, m.Config.Server.AutoInsertItem)
+				err = m.DataClient.BatchInsertFeedback(ctx, feedbacks,
+					m.Config.Server.AutoInsertUser,
+					m.Config.Server.AutoInsertItem, true)
 				if err != nil {
 					server.InternalServerError(restful.NewResponse(response), err)
 					return
@@ -1717,7 +1701,9 @@ func (m *Master) importExportFeedback(response http.ResponseWriter, request *htt
 		// insert to cache store
 		if len(feedbacks) > 0 {
 			// insert to data store
-			err = m.importFeedback(ctx, feedbacks, m.Config.Server.AutoInsertUser, m.Config.Server.AutoInsertItem)
+			err = m.DataClient.BatchInsertFeedback(ctx, feedbacks,
+				m.Config.Server.AutoInsertUser,
+				m.Config.Server.AutoInsertItem, true)
 			if err != nil {
 				server.InternalServerError(restful.NewResponse(response), err)
 				return
@@ -2058,14 +2044,14 @@ func (m *Master) Restore(r io.ReadCloser, delta *time.Duration) (stats DumpStats
 				})
 				stats.Feedback++
 				if len(feedbacks) == batchSize {
-					if err = m.importFeedback(context.Background(), feedbacks, false, false); err != nil {
+					if err = m.DataClient.BatchInsertFeedback(context.Background(), feedbacks, false, false, true); err != nil {
 						return
 					}
 					feedbacks = feedbacks[:0]
 				}
 			}
 			if len(feedbacks) > 0 {
-				if err = m.importFeedback(context.Background(), feedbacks, false, false); err != nil {
+				if err = m.DataClient.BatchInsertFeedback(context.Background(), feedbacks, false, false, true); err != nil {
 					return
 				}
 			}

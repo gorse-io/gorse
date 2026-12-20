@@ -288,7 +288,8 @@ type Database interface {
 	// ModifyUser applies an RFC 7396 merge patch to Labels when mergeLabels is true.
 	ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error
 	GetUsers(ctx context.Context, cursor string, n int) (string, []User, error)
-	GetUserFeedback(ctx context.Context, userId string, beginTime, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
+	// GetUserFeedback applies UpdateAt >= updateAfter and Timestamp <= endTime when set.
+	GetUserFeedback(ctx context.Context, userId string, updateAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
 	GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error)
 	DeleteUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) (int, error)
 	BatchInsertFeedback(ctx context.Context, feedback []Feedback, insertUser, insertItem, overwrite bool) error

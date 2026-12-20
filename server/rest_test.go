@@ -1544,25 +1544,27 @@ func (suite *ServerTestSuite) TestUserToUser() {
 		End()
 }
 
-func (suite *ServerTestSuite) TestFeedbackBloomFilterInvalidation() {
+func (suite *ServerTestSuite) TestFeedbackPreservesReadBloomFilter() {
 	ctx := suite.T().Context()
 	cutoff := time.Now().Add(-time.Hour)
 	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: cutoff.UnixMilli()})
 	suite.Require().NoError(err)
-	keyA, keyB := cache.Key(cache.ReadBloomFilter, "a"), cache.Key(cache.ReadBloomFilter, "b")
-	suite.Require().NoError(suite.CacheClient.Set(ctx, cache.Bytes(keyA, raw), cache.Bytes(keyB, raw)))
+	key := cache.Key(cache.ReadBloomFilter, "a")
+	suite.Require().NoError(suite.CacheClient.Set(ctx, cache.Bytes(key, raw)))
 
 	apitest.New().Handler(suite.handler).Post("/api/feedback").Header("X-API-Key", apiKey).
 		JSON([]data.Feedback{
 			{UserId: "a", ItemId: "backfill", FeedbackType: "view", Timestamp: cutoff.Add(-time.Minute)},
-			{UserId: "a", ItemId: "recent", FeedbackType: "view", Timestamp: cutoff.Add(time.Minute)},
-			{UserId: "b", ItemId: "recent", FeedbackType: "view", Timestamp: cutoff.Add(time.Minute)},
 		}).Expect(suite.T()).Status(http.StatusOK).End()
-	suite.False(suite.CacheClient.Get(ctx, keyA).Exists())
-	suite.True(suite.CacheClient.Get(ctx, keyB).Exists())
-	apitest.New().Handler(suite.handler).Delete("/api/feedback/b/recent").Header("X-API-Key", apiKey).
+	cached, err := suite.CacheClient.Get(ctx, key).Bytes()
+	suite.Require().NoError(err)
+	suite.Equal(raw, cached)
+
+	apitest.New().Handler(suite.handler).Delete("/api/feedback/a/backfill").Header("X-API-Key", apiKey).
 		Expect(suite.T()).Status(http.StatusOK).End()
-	suite.False(suite.CacheClient.Get(ctx, keyB).Exists())
+	cached, err = suite.CacheClient.Get(ctx, key).Bytes()
+	suite.Require().NoError(err)
+	suite.Equal(raw, cached)
 }
 
 func (suite *ServerTestSuite) TestDeleteFeedback() {
