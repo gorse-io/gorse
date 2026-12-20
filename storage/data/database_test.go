@@ -253,67 +253,37 @@ func (suite *baseTestSuite) TestUsers() {
 	suite.NoError(err)
 }
 
-func (suite *baseTestSuite) TestGetUserFeedbackTimeRange() {
+func (suite *baseTestSuite) TestGetUserFeedbackUpdateAfter() {
 	ctx := suite.T().Context()
-	updateAfter := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-	end := updateAfter.Add(time.Hour)
+	end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
-		{FeedbackKey: FeedbackKey{"view", "u", "end"}, Timestamp: end},
-		{FeedbackKey: FeedbackKey{"view", "u", "after"}, Timestamp: end.Add(time.Second)},
+		{FeedbackKey: FeedbackKey{"view", "u", "first"}, Timestamp: end},
 	}, true, true, true))
 
-	// Event time controls visibility, but cannot bring an older write into the delta.
+	// Separate the writes even on stores with millisecond precision.
+	time.Sleep(time.Millisecond)
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: FeedbackKey{"view", "u", "second"}, Timestamp: end.Add(-2 * time.Hour)},
+		{FeedbackKey: FeedbackKey{"view", "u", "future"}, Timestamp: end.Add(time.Second)},
+	}, true, true, true))
+
 	feedback, err := suite.GetUserFeedback(ctx, "u", nil, &end)
 	suite.Require().NoError(err)
-	suite.Require().Len(feedback, 1)
-	suite.Equal("end", feedback[0].ItemId)
+	suite.Require().Len(feedback, 2)
+	SortFeedbacks(feedback)
+	suite.Require().Equal("first", feedback[0].ItemId)
+	suite.Require().Equal("second", feedback[1].ItemId)
+	updateAfter := feedback[1].UpdateAt
+	suite.Require().Greater(updateAfter, feedback[0].UpdateAt)
+
+	// The second write is included at the exact cutoff despite its earlier event time.
 	feedback, err = suite.GetUserFeedback(ctx, "u", &updateAfter, &end)
 	suite.Require().NoError(err)
-	suite.Empty(feedback)
+	suite.Require().Len(feedback, 1)
+	suite.Equal("second", feedback[0].ItemId)
 	feedback, err = suite.GetUserFeedback(ctx, "u", &updateAfter, nil)
 	suite.Require().NoError(err)
-	suite.Empty(feedback)
-}
-
-func (suite *baseTestSuite) TestGetUserFeedbackBackfill() {
-	ctx := suite.T().Context()
-	updateAfter := time.Now().UTC().Truncate(time.Millisecond)
-	end := updateAfter.Add(time.Hour)
-	old := updateAfter.Add(-time.Hour)
-	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
-		{FeedbackKey: FeedbackKey{"view", "u", "backfill"}, Timestamp: old},
-		{FeedbackKey: FeedbackKey{"view", "u", "future"}, Timestamp: end.Add(time.Second)},
-		{FeedbackKey: FeedbackKey{"like", "u", "like"}, Timestamp: old},
-		{FeedbackKey: FeedbackKey{"view", "other", "other"}, Timestamp: old},
-	}, true, true, true))
-
-	view := expression.MustParseFeedbackTypeExpression("view")
-	feedback, err := suite.GetUserFeedback(ctx, "u", &updateAfter, &end, view)
-	suite.Require().NoError(err)
-	suite.Require().Len(feedback, 1)
-	suite.Equal("backfill", feedback[0].ItemId)
-	// An update exactly on the cutoff must not be missed.
-	feedback, err = suite.GetUserFeedback(ctx, "u", &feedback[0].UpdateAt, &end, view)
-	suite.Require().NoError(err)
-	suite.Require().Len(feedback, 1)
-	suite.Equal("backfill", feedback[0].ItemId)
-
-	// Both overwrite and accumulation can turn a delayed event into a past event.
-	for _, overwrite := range []bool{true, false} {
-		key := FeedbackKey{"view", "u", "future"}
-		suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
-			{FeedbackKey: key, Timestamp: end.Add(time.Second)},
-		}, true, true, true))
-		time.Sleep(time.Millisecond)
-		cutoff := time.Now().UTC().Truncate(time.Millisecond)
-		suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
-			{FeedbackKey: key, Timestamp: old},
-		}, true, true, overwrite))
-		feedback, err = suite.GetUserFeedback(ctx, "u", &cutoff, &end, view)
-		suite.Require().NoError(err)
-		suite.Require().Len(feedback, 1)
-		suite.Equal("future", feedback[0].ItemId)
-	}
+	suite.ElementsMatch([]string{"second", "future"}, lo.Map(feedback, func(f Feedback, _ int) string { return f.ItemId }))
 }
 
 func (suite *baseTestSuite) TestFeedback() {

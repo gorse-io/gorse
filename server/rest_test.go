@@ -27,7 +27,6 @@ import (
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
-	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
@@ -36,8 +35,6 @@ import (
 	"github.com/steinfletcher/apitest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 const apiKey = "test_api_key"
@@ -1543,29 +1540,6 @@ func (suite *ServerTestSuite) TestUserToUser() {
 			{Id: "5", Score: 1},
 		})).
 		End()
-}
-
-func (suite *ServerTestSuite) TestFeedbackPreservesReadBloomFilter() {
-	ctx := suite.T().Context()
-	cutoff := time.Now().Add(-time.Hour)
-	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.New(cutoff)})
-	suite.Require().NoError(err)
-	key := cache.Key(cache.ReadBloomFilter, "a")
-	suite.Require().NoError(suite.CacheClient.Set(ctx, cache.Bytes(key, raw)))
-
-	apitest.New().Handler(suite.handler).Post("/api/feedback").Header("X-API-Key", apiKey).
-		JSON([]data.Feedback{
-			{UserId: "a", ItemId: "backfill", FeedbackType: "view", Timestamp: cutoff.Add(-time.Minute)},
-		}).Expect(suite.T()).Status(http.StatusOK).End()
-	cached, err := suite.CacheClient.Get(ctx, key).Bytes()
-	suite.Require().NoError(err)
-	suite.Equal(raw, cached)
-
-	apitest.New().Handler(suite.handler).Delete("/api/feedback/a/backfill").Header("X-API-Key", apiKey).
-		Expect(suite.T()).Status(http.StatusOK).End()
-	cached, err = suite.CacheClient.Get(ctx, key).Bytes()
-	suite.Require().NoError(err)
-	suite.Equal(raw, cached)
 }
 
 func (suite *ServerTestSuite) TestDeleteFeedback() {

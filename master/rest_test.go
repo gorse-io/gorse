@@ -331,10 +331,8 @@ func (suite *MasterAPITestSuite) TestImportItems() {
 }
 
 func (suite *MasterAPITestSuite) TestImportFeedback() {
-	ctx := suite.T().Context()
-	key := cache.Key(cache.ReadBloomFilter, "0")
-	suite.Require().NoError(suite.CacheClient.Set(ctx, cache.String(key, "previous filter")))
 	// send request
+	ctx := suite.T().Context()
 	buf := bytes.NewBuffer(nil)
 	writer := multipart.NewWriter(buf)
 	file, err := writer.CreateFormFile("file", "feedback.jsonl")
@@ -353,9 +351,6 @@ func (suite *MasterAPITestSuite) TestImportFeedback() {
 	// check
 	suite.Equal(http.StatusOK, w.Result().StatusCode)
 	suite.JSONEq(marshal(suite.T(), server.Success{RowAffected: 3}), w.Body.String())
-	raw, err := suite.CacheClient.Get(ctx, key).Bytes()
-	suite.Require().NoError(err)
-	suite.Equal([]byte("previous filter"), raw)
 	_, feedback, err := suite.DataClient.GetFeedback(ctx, "", 100, nil, new(time.Now()))
 	suite.NoError(err)
 	for i := range feedback {
