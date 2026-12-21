@@ -15,10 +15,13 @@
 package reranker
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/gorse-io/gorse/common/log"
+	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 )
 
@@ -68,4 +71,36 @@ func (suite *ClientTestSuite) TestRerank() {
 
 func TestClient(t *testing.T) {
 	suite.Run(t, new(ClientTestSuite))
+}
+
+func TestRerankResultIndices(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		results []RerankResult
+		wantErr bool
+	}{
+		{"negative", []RerankResult{{Index: -1}}, true},
+		{"past last document", []RerankResult{{Index: 0}, {Index: 3}}, true},
+		{"duplicate", []RerankResult{{Index: 1}, {Index: 1}}, true},
+		{"reordered subset", []RerankResult{{Index: 2}, {Index: 0}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = json.NewEncoder(w).Encode(RerankResponse{Results: tc.results})
+			}))
+			defer server.Close()
+
+			resp, err := NewClient("", server.URL).Rerank(t.Context(), RerankRequest{
+				Documents: []string{"A", "B", "C"},
+				TopN:      2,
+			})
+			if tc.wantErr {
+				require.Error(t, err)
+				require.Nil(t, resp)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.results, resp.Results)
+		})
+	}
 }

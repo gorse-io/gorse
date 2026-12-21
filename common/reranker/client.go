@@ -109,6 +109,16 @@ func (c *Client) Rerank(ctx context.Context, req RerankRequest) (*RerankResponse
 	if err := json.Unmarshal(respBody, &rerankResp); err != nil {
 		return nil, err
 	}
+	seen := make(map[int]struct{}, len(rerankResp.Results))
+	for _, result := range rerankResp.Results {
+		if result.Index < 0 || result.Index >= len(req.Documents) {
+			return nil, fmt.Errorf("rerank response index %d out of range for %d documents", result.Index, len(req.Documents))
+		}
+		if _, ok := seen[result.Index]; ok {
+			return nil, fmt.Errorf("duplicate document index %d in rerank response", result.Index)
+		}
+		seen[result.Index] = struct{}{}
+	}
 	return &rerankResp, nil
 }
 
