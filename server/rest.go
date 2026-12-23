@@ -1081,6 +1081,30 @@ func (s *RestServer) getRecommend(request *restful.Request, response *restful.Re
 	Ok(response, results)
 }
 
+func (s *RestServer) visibleSessionItems(ctx context.Context, neighbors map[string][]cache.Score, categories []string) (map[string]bool, error) {
+	visible := make(map[string]bool)
+	var ids []string
+	for _, scores := range neighbors {
+		for _, score := range scores {
+			if _, ok := visible[score.Id]; !ok {
+				visible[score.Id] = false
+				ids = append(ids, score.Id)
+			}
+		}
+	}
+	// Bound SQL parameter counts even for disjoint neighbor lists.
+	for chunk := range slices.Chunk(ids, 500) {
+		items, err := s.DataClient.BatchGetItems(ctx, chunk, data.GetOptions{SkipHidden: true, ReturnId: true, Categories: categories})
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
+			visible[item.ItemId] = true
+		}
+	}
+	return visible, nil
+}
+
 func (s *RestServer) sessionRecommend(request *restful.Request, response *restful.Response) {
 	ctx := context.Background()
 	if len(s.Config.Recommend.ItemToItem) == 0 {
@@ -1128,40 +1152,47 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 
 	// item-based recommendation
 	var excludeSet = mapset.NewSet[string]()
-	var userFeedback []data.Feedback
+	var userFeedback []string
 	for _, feedback := range dataFeedback {
 		excludeSet.Add(feedback.ItemId)
 		if expression.MatchFeedbackTypeExpressions(s.Config.Recommend.DataSource.PositiveFeedbackTypes, feedback.FeedbackType, feedback.Value) {
-			userFeedback = append(userFeedback, feedback)
+			userFeedback = append(userFeedback, feedback.ItemId)
 		}
 	}
-	// collect candidates
+	// Only feedback with visible neighbors consumes context. Limit each batch
+	// to the remaining budget so no query runs beyond the cutoff.
 	candidates := make(map[string]float64)
-	usedFeedbackCount := 0
-	for _, feedback := range userFeedback {
-		// load similar items
-		similarItems, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, feedback.ItemId, nil, s.Config.Recommend.CacheSize)
+	batch := logics.ItemToItemBatch{Config: itemToItemConfig, DataClient: s.DataClient, VectorClient: s.VectorClient}
+	remaining := s.Config.Recommend.ContextSize
+	for len(userFeedback) > 0 && remaining > 0 {
+		size := min(len(userFeedback), remaining, 32)
+		ids := userFeedback[:size]
+		userFeedback = userFeedback[size:]
+		neighbors, err := batch.Query(ctx, lo.Uniq(ids), s.Config.Recommend.CacheSize)
 		if err != nil {
 			BadRequest(response, err)
 			return
 		}
-		similarItems, err = FilterVisibleItemsByCategories(ctx, s.DataClient, similarItems, categories)
+		visible, err := s.visibleSessionItems(ctx, neighbors, categories)
 		if err != nil {
 			InternalServerError(response, err)
 			return
 		}
-		// add unseen items
-		// similarItems = s.FilterOutHiddenScores(response, similarItems, "")
-		for _, item := range similarItems {
-			if !excludeSet.Contains(item.Id) {
-				candidates[item.Id] += item.Score
+		// Replay repeated feedback in order, including seen neighbors when
+		// deciding whether the feedback counts towards the context limit.
+		for _, id := range ids {
+			used := false
+			for _, item := range neighbors[id] {
+				if !visible[item.Id] {
+					continue
+				}
+				used = true
+				if !excludeSet.Contains(item.Id) {
+					candidates[item.Id] += item.Score
+				}
 			}
-		}
-		// finish recommendation if the number of used feedbacks is enough
-		if len(similarItems) > 0 {
-			usedFeedbackCount++
-			if usedFeedbackCount >= s.Config.Recommend.ContextSize {
-				break
+			if used {
+				remaining--
 			}
 		}
 	}

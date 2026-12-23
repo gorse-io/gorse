@@ -50,6 +50,11 @@ func (suite *ItemToItemTestSuite) TestQueryItemToItemEmbeddingScores() {
 		require.Equal(t, id, scores[i].Id)
 		require.InDelta(t, []float64{1, 0.6, 0, -1}[i], scores[i].Score, 1e-6)
 	}
+	batch := ItemToItemBatch{Config: cfg, DataClient: suite.dataClient, VectorClient: suite.vectorClient}
+	neighbors, err := batch.Query(ctx, []string{"missing", "query"}, 4)
+	require.NoError(t, err)
+	require.NotContains(t, neighbors, "missing")
+	require.Equal(t, scores, neighbors["query"])
 }
 
 type ItemToItemTestSuite struct {

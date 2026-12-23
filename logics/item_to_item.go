@@ -24,6 +24,7 @@ import (
 	"github.com/expr-lang/expr/vm"
 	"github.com/gorse-io/gorse/common/floats"
 	"github.com/gorse-io/gorse/common/log"
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
 	"github.com/gorse-io/gorse/storage"
@@ -79,6 +80,62 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 		}
 		query = queries[0]
 	}
+	return queryItemNeighbors(ctx, vectorClient, itemToItemConfig, itemId, query, categories, n)
+}
+
+// ItemToItemBatch reuses the embedding expression across batches in one request.
+type ItemToItemBatch struct {
+	Config       config.ItemToItemConfig
+	DataClient   data.Database
+	VectorClient vectors.Database
+	column       *vm.Program
+}
+
+// Query returns neighbors keyed by source item. Missing sources have no neighbors.
+func (b *ItemToItemBatch) Query(ctx context.Context, ids []string, n int) (map[string][]cache.Score, error) {
+	collection := vectors.ItemToItemCollection(b.Config.Name)
+	var queries []vectors.Vector
+	if b.Config.Type == "embedding" {
+		items, err := b.DataClient.BatchGetItems(ctx, ids, data.GetOptions{})
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		if len(items) > 0 && b.column == nil {
+			b.column, err = expr.Compile(b.Config.Column, expr.Env(map[string]any{"item": data.Item{}}))
+			if err != nil {
+				return nil, errors.WithStack(err)
+			}
+		}
+		for i := range items {
+			if embedding, ok := ExtractItemEmbedding(&items[i], b.column); ok && len(embedding) > 0 {
+				queries = append(queries, vectors.Vector{Id: items[i].ItemId, HValues: embedding})
+			}
+		}
+	} else {
+		var err error
+		queries, err = b.VectorClient.GetVectors(ctx, collection, ids)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+	}
+	results := make([][]cache.Score, len(queries))
+	err := parallel.Parallel(ctx, len(queries), min(8, len(queries)), func(_, i int) error {
+		var err error
+		results[i], err = queryItemNeighbors(ctx, b.VectorClient, b.Config, queries[i].Id, queries[i], nil, n)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string][]cache.Score, len(queries))
+	for i, q := range queries {
+		byID[q.Id] = results[i]
+	}
+	return byID, nil
+}
+
+func queryItemNeighbors(ctx context.Context, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, query vectors.Vector, categories []string, n int) ([]cache.Score, error) {
+	collection := vectors.ItemToItemCollection(itemToItemConfig.Name)
 	neighbors, err := vectorClient.QueryVectors(ctx, collection, query, categories, n+1)
 	if err != nil {
 		return nil, errors.WithStack(err)
