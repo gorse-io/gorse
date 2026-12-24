@@ -303,40 +303,66 @@ func (suite *baseTestSuite) TestFeedbackCreatedAtOnConflict() {
 	ctx := suite.T().Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	past, future := now.Add(-time.Hour), now.Add(time.Hour)
-	write := func(timestamp time.Time, overwrite bool) Feedback {
-		f := Feedback{FeedbackKey: FeedbackKey{"view", "u", "i"}, Timestamp: timestamp}
-		suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{f}, true, true, overwrite))
-		feedback, err := suite.GetUserFeedback(ctx, "u", nil, nil)
-		suite.Require().NoError(err)
-		suite.Require().Len(feedback, 1)
-		return feedback[0]
-	}
+	key := FeedbackKey{"view", "u", "i"}
 
-	f := write(future, false)
-	suite.True(f.CreatedAt.Equal(future))
-	f = write(future.Add(time.Hour), false)
-	suite.True(f.CreatedAt.Equal(future))
-	suite.True(f.Updated.Equal(future.Add(time.Hour)))
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: key, Timestamp: future},
+	}, true, true, false))
+	feedback, err := suite.GetUserFeedback(ctx, "u", nil, nil)
+	suite.Require().NoError(err)
+	suite.Require().Len(feedback, 1)
+	suite.True(feedback[0].CreatedAt.Equal(future))
+
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: key, Timestamp: future.Add(time.Hour)},
+	}, true, true, false))
+	feedback, err = suite.GetUserFeedback(ctx, "u", nil, nil)
+	suite.Require().NoError(err)
+	suite.Require().Len(feedback, 1)
+	suite.True(feedback[0].CreatedAt.Equal(future))
+	suite.True(feedback[0].Updated.Equal(future.Add(time.Hour)))
 
 	// A merge can move the event earlier without changing the creation time.
 	for _, timestamp := range []time.Time{past, future} {
-		f = write(timestamp, false)
-		suite.True(f.Timestamp.Equal(past))
-		suite.True(f.CreatedAt.Equal(future))
+		suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+			{FeedbackKey: key, Timestamp: timestamp},
+		}, true, true, false))
+		feedback, err = suite.GetUserFeedback(ctx, "u", nil, nil)
+		suite.Require().NoError(err)
+		suite.Require().Len(feedback, 1)
+		suite.True(feedback[0].Timestamp.Equal(past))
+		suite.True(feedback[0].CreatedAt.Equal(future))
 	}
-	feedback, err := suite.GetUserFeedback(ctx, "u", &now, &now)
+	feedback, err = suite.GetUserFeedback(ctx, "u", &now, &now)
 	suite.Require().NoError(err)
 	suite.Len(feedback, 1)
 
 	// Overwriting starts a new creation time. A later merge must preserve it.
-	f = write(past, true)
-	suite.GreaterOrEqual(f.CreatedAt, now)
-	suite.Less(f.CreatedAt, future)
-	createdAt := f.CreatedAt
-	f = write(future, false)
-	suite.True(f.CreatedAt.Equal(createdAt))
-	f = write(future, true)
-	suite.True(f.CreatedAt.Equal(future))
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: key, Timestamp: past},
+	}, true, true, true))
+	feedback, err = suite.GetUserFeedback(ctx, "u", nil, nil)
+	suite.Require().NoError(err)
+	suite.Require().Len(feedback, 1)
+	suite.GreaterOrEqual(feedback[0].CreatedAt, now)
+	suite.Less(feedback[0].CreatedAt, future)
+	createdAt := feedback[0].CreatedAt
+
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: key, Timestamp: future},
+	}, true, true, false))
+	feedback, err = suite.GetUserFeedback(ctx, "u", nil, nil)
+	suite.Require().NoError(err)
+	suite.Require().Len(feedback, 1)
+	suite.True(feedback[0].CreatedAt.Equal(createdAt))
+
+	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
+		{FeedbackKey: key, Timestamp: future},
+	}, true, true, true))
+	feedback, err = suite.GetUserFeedback(ctx, "u", nil, nil)
+	suite.Require().NoError(err)
+	suite.Require().Len(feedback, 1)
+	suite.True(feedback[0].CreatedAt.Equal(future))
 }
 
 func (suite *baseTestSuite) TestFeedback() {

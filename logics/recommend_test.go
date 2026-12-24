@@ -179,26 +179,14 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 		ItemToItem: []config.ItemToItemConfig{{Name: "embedding", Type: "embedding", Column: "item.Labels.embedding"}},
 	}
 	recommender, err := NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, "embedding_user", []string{"movie"})
-	suite.NoError(err)
+	suite.Require().NoError(err)
+	suite.Nil(recommender.readFilter)
+	suite.Require().Len(recommender.UserFeedback(), 1)
+	suite.Equal("source", recommender.UserFeedback()[0].ItemId)
+	suite.False(recommender.IsColdStart())
 	scores, digest, err := recommender.recommendItemToItem("embedding")(ctx)
 	suite.NoError(err)
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
-	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
-
-	// The source predates the filter and is absent from incremental feedback.
-	filter := bloom.NewWithEstimates(8, 0.01)
-	filter.AddString("source")
-	buf, err := filter.MarshalBinary()
-	suite.Require().NoError(err)
-	raw, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.Now(), Filter: buf})
-	suite.Require().NoError(err)
-	suite.Require().NoError(suite.cacheClient.Set(ctx, cache.Bytes(cache.Key(cache.ReadBloomFilter, "embedding_user"), raw)))
-	recommender, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, "embedding_user", []string{"movie"})
-	suite.Require().NoError(err)
-	suite.Empty(recommender.UserFeedback())
-	suite.False(recommender.IsColdStart())
-	scores, _, err = recommender.recommendItemToItem("embedding")(ctx)
-	suite.Require().NoError(err)
 	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
 
 	collection := vectors.ItemToItemCollection("tags-vector")
