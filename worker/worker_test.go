@@ -254,7 +254,7 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	cutoff := cachedA.CutoffTime.AsTime()
 	suite.GreaterOrEqual(cutoff, start)
 	suite.LessOrEqual(cutoff, end)
-	suite.True(delayed[0].UpdateAt.Equal(delayed[0].Timestamp))
+	suite.True(delayed[0].CreatedAt.Equal(delayed[0].Timestamp))
 	var filterA bloom.BloomFilter
 	suite.Require().NoError(filterA.UnmarshalBinary(cachedA.Filter))
 	suite.True(filterA.TestString("seen"))

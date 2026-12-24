@@ -67,7 +67,7 @@ type RecommenderFunc func(ctx context.Context) ([]cache.Score, string, error)
 func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, dataClient data.Database, vectorClient vectors.Database, online bool, userId string, categories []string) (*Recommender, error) {
 	ctx := context.Background()
 	now := time.Now()
-	var updateAfter *time.Time
+	var createdAfter *time.Time
 	var readFilter *bloom.BloomFilter
 	if online && !config.Replacement.EnableReplacement && cacheClient != nil {
 		raw, err := cacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, userId)).Bytes()
@@ -78,11 +78,11 @@ func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, d
 			if !cutoff.After(now) && filter.UnmarshalBinary(cached.Filter) == nil &&
 				filter.Cap() > 0 && filter.K() > 0 && filter.Cap() == filter.BitSet().Len() {
 				readFilter = &filter
-				updateAfter = &cutoff
+				createdAfter = &cutoff
 			}
 		}
 	}
-	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, updateAfter, &now)
+	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, createdAfter, &now)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}

@@ -179,7 +179,7 @@ func (db *MongoDB) Init() error {
 		return errors.WithStack(err)
 	}
 	_, err = d.Collection(db.FeedbackTable()).Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.D{{Key: "feedbackkey.userid", Value: 1}, {Key: "updateat", Value: 1}},
+		Keys: bson.D{{Key: "feedbackkey.userid", Value: 1}, {Key: "created_at", Value: 1}},
 	})
 	if err != nil {
 		return errors.WithStack(err)
@@ -780,15 +780,15 @@ func (db *MongoDB) GetUserStream(ctx context.Context, batchSize int) (chan []Use
 }
 
 // GetUserFeedback returns feedback of a user from MongoDB.
-func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, updateAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
+func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, createdAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
 	c := db.client.Database(db.dbName).Collection(db.FeedbackTable())
 	var r *mongo.Cursor
 	var err error
 	filter := bson.M{
 		"feedbackkey.userid": bson.M{"$eq": userId},
 	}
-	if updateAfter != nil {
-		filter["updateat"] = bson.M{"$gte": *updateAfter}
+	if createdAfter != nil {
+		filter["created_at"] = bson.M{"$gte": *createdAfter}
 	}
 	if endTime != nil {
 		filter["timestamp"] = bson.M{"$lte": *endTime}
@@ -890,26 +890,33 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 	for _, f := range feedback {
 		if users.Contains(f.UserId) && items.Contains(f.ItemId) {
 			f.Updated = f.Timestamp
+			f.CreatedAt = lo.Latest(time.Now(), f.Timestamp).UTC()
 			model := mongo.NewUpdateOneModel().
 				SetUpsert(true).
 				SetFilter(bson.M{
 					"feedbackkey": f.FeedbackKey,
 				})
 			if overwrite {
-				f.UpdateAt = lo.Latest(time.Now(), f.Timestamp).UTC()
 				model.SetUpdate(bson.M{"$set": f})
 			} else {
-				model.SetUpdate([]bson.M{
-					{"$set": bson.M{
-						"value":     bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$value", 0}}, f.Value}},
-						"timestamp": bson.M{"$min": bson.A{"$timestamp", f.Timestamp}},
-						"updated":   bson.M{"$max": bson.A{"$updated", f.Updated}},
-						"labels":    bson.M{"$literal": f.Labels},
-						"comment":   bson.M{"$literal": f.Comment},
-					}},
-					{"$set": bson.M{
-						"updateat": bson.M{"$max": bson.A{time.Now().UTC(), "$timestamp"}},
-					}},
+				model.SetUpdate(bson.M{
+					"$setOnInsert": bson.M{
+						"feedbackkey": f.FeedbackKey,
+						"created_at":  f.CreatedAt,
+					},
+					"$inc": bson.M{
+						"value": f.Value,
+					},
+					"$min": bson.M{
+						"timestamp": f.Timestamp,
+					},
+					"$max": bson.M{
+						"updated": f.Updated,
+					},
+					"$set": bson.M{
+						"labels":  f.Labels,
+						"comment": f.Comment,
+					},
 				})
 			}
 			models = append(models, model)

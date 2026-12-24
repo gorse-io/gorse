@@ -253,7 +253,7 @@ func (suite *baseTestSuite) TestUsers() {
 	suite.NoError(err)
 }
 
-func (suite *baseTestSuite) TestGetUserFeedbackUpdateAfter() {
+func (suite *baseTestSuite) TestGetUserFeedbackCreatedAfter() {
 	ctx := suite.T().Context()
 	end := time.Now().UTC().Truncate(time.Second)
 	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
@@ -274,15 +274,15 @@ func (suite *baseTestSuite) TestGetUserFeedbackUpdateAfter() {
 	SortFeedbacks(feedback)
 	suite.Require().Equal("first", feedback[0].ItemId)
 	suite.Require().Equal("second", feedback[1].ItemId)
-	updateAfter := feedback[1].UpdateAt
-	suite.Require().Greater(updateAfter, feedback[0].UpdateAt)
+	createdAfter := feedback[1].CreatedAt
+	suite.Require().Greater(createdAfter, feedback[0].CreatedAt)
 
 	// The second write is included at the exact cutoff despite its earlier event time.
-	feedback, err = suite.GetUserFeedback(ctx, "u", &updateAfter, &end)
+	feedback, err = suite.GetUserFeedback(ctx, "u", &createdAfter, &end)
 	suite.Require().NoError(err)
 	suite.Require().Len(feedback, 1)
 	suite.Equal("second", feedback[0].ItemId)
-	feedback, err = suite.GetUserFeedback(ctx, "u", &updateAfter, nil)
+	feedback, err = suite.GetUserFeedback(ctx, "u", &createdAfter, nil)
 	suite.Require().NoError(err)
 	suite.ElementsMatch([]string{"second", "future"}, lo.Map(feedback, func(f Feedback, _ int) string { return f.ItemId }))
 
@@ -296,10 +296,10 @@ func (suite *baseTestSuite) TestGetUserFeedbackUpdateAfter() {
 	suite.Require().NoError(err)
 	suite.Require().Len(feedback, 1)
 	suite.Equal("future", feedback[0].ItemId)
-	suite.True(feedback[0].UpdateAt.Equal(future))
+	suite.True(feedback[0].CreatedAt.Equal(future))
 }
 
-func (suite *baseTestSuite) TestFeedbackUpdateAtOnConflict() {
+func (suite *baseTestSuite) TestFeedbackCreatedAtOnConflict() {
 	ctx := suite.T().Context()
 	now := time.Now().UTC().Truncate(time.Second)
 	past, future := now.Add(-time.Hour), now.Add(time.Hour)
@@ -313,20 +313,30 @@ func (suite *baseTestSuite) TestFeedbackUpdateAtOnConflict() {
 	}
 
 	f := write(future, false)
-	suite.True(f.UpdateAt.Equal(future))
+	suite.True(f.CreatedAt.Equal(future))
 	f = write(future.Add(time.Hour), false)
-	suite.True(f.UpdateAt.Equal(future))
+	suite.True(f.CreatedAt.Equal(future))
 	suite.True(f.Updated.Equal(future.Add(time.Hour)))
 
-	// A merge uses the earliest timestamp, even if the incoming event is delayed.
+	// A merge can move the event earlier without changing the creation time.
 	for _, timestamp := range []time.Time{past, future} {
 		f = write(timestamp, false)
 		suite.True(f.Timestamp.Equal(past))
-		suite.GreaterOrEqual(f.UpdateAt, now)
-		suite.Less(f.UpdateAt, now.Add(time.Minute))
+		suite.True(f.CreatedAt.Equal(future))
 	}
+	feedback, err := suite.GetUserFeedback(ctx, "u", &now, &now)
+	suite.Require().NoError(err)
+	suite.Len(feedback, 1)
+
+	// Overwriting starts a new creation time. A later merge must preserve it.
+	f = write(past, true)
+	suite.GreaterOrEqual(f.CreatedAt, now)
+	suite.Less(f.CreatedAt, future)
+	createdAt := f.CreatedAt
+	f = write(future, false)
+	suite.True(f.CreatedAt.Equal(createdAt))
 	f = write(future, true)
-	suite.True(f.UpdateAt.Equal(future))
+	suite.True(f.CreatedAt.Equal(future))
 }
 
 func (suite *baseTestSuite) TestFeedback() {
@@ -376,8 +386,8 @@ func (suite *baseTestSuite) TestFeedback() {
 	// Get feedback
 	ret := suite.getFeedback(ctx, 3, nil, new(time.Now()), positiveFeedbackType1, positiveFeedbackType2)
 	for i := range ret {
-		suite.NotZero(ret[i].UpdateAt)
-		ret[i].UpdateAt = time.Time{}
+		suite.NotZero(ret[i].CreatedAt)
+		ret[i].CreatedAt = time.Time{}
 	}
 	suite.Equal(feedback, ret)
 	ret = suite.getFeedback(ctx, 2, nil, new(time.Now()))
@@ -391,8 +401,8 @@ func (suite *baseTestSuite) TestFeedback() {
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType1),
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType2)))
 	for i := range feedbackFromStream {
-		suite.NotZero(feedbackFromStream[i].UpdateAt)
-		feedbackFromStream[i].UpdateAt = time.Time{}
+		suite.NotZero(feedbackFromStream[i].CreatedAt)
+		feedbackFromStream[i].CreatedAt = time.Time{}
 	}
 	suite.ElementsMatch(feedback, feedbackFromStream)
 	feedbackFromStream = suite.getFeedbackStream(ctx, 3, WithEndTime(time.Now()))
@@ -407,8 +417,8 @@ func (suite *baseTestSuite) TestFeedback() {
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType1),
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType2)))
 	for i := range feedbackFromStream {
-		suite.NotZero(feedbackFromStream[i].UpdateAt)
-		feedbackFromStream[i].UpdateAt = time.Time{}
+		suite.NotZero(feedbackFromStream[i].CreatedAt)
+		feedbackFromStream[i].CreatedAt = time.Time{}
 	}
 	suite.Equal(feedback[1:4], feedbackFromStream)
 	feedbackFromStream = suite.getFeedbackStream(ctx, 3,
@@ -420,8 +430,8 @@ func (suite *baseTestSuite) TestFeedback() {
 			expression.MustParseFeedbackTypeExpression(positiveFeedbackType2)),
 		WithOrderByItemId())
 	for i := range feedbackFromStream {
-		suite.NotZero(feedbackFromStream[i].UpdateAt)
-		feedbackFromStream[i].UpdateAt = time.Time{}
+		suite.NotZero(feedbackFromStream[i].CreatedAt)
+		feedbackFromStream[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]Feedback{feedback[3], feedback[2], feedback[1]}, feedbackFromStream)
 	// Get items
@@ -482,8 +492,8 @@ func (suite *baseTestSuite) TestFeedback() {
 	ret, err = suite.GetItemFeedback(ctx, "4")
 	suite.NoError(err)
 	for i := range ret {
-		suite.NotZero(ret[i].UpdateAt)
-		ret[i].UpdateAt = time.Time{}
+		suite.NotZero(ret[i].CreatedAt)
+		ret[i].CreatedAt = time.Time{}
 	}
 	suite.Equal(2, len(ret))
 	// test override
@@ -525,7 +535,7 @@ func (suite *baseTestSuite) TestFeedback() {
 	suite.NoError(err)
 	suite.Equal(1, len(ret))
 	suite.Equal(float64(180), ret[0].Value)
-	suite.False(ret[0].UpdateAt.IsZero())
+	suite.False(ret[0].CreatedAt.IsZero())
 	suite.Equal(time.Date(1996, 3, 15, 0, 0, 0, 0, time.UTC), ret[0].Timestamp)
 	suite.Equal([]any{"not_override"}, ret[0].Labels)
 	suite.Equal("not_override", ret[0].Comment)
@@ -572,8 +582,8 @@ func (suite *baseTestSuite) TestFeedback() {
 	ret, err = suite.GetUserItemFeedback(ctx, "0", "0", "a")
 	suite.NoError(err)
 	for i := range ret {
-		suite.NotZero(ret[i].UpdateAt)
-		ret[i].UpdateAt = time.Time{}
+		suite.NotZero(ret[i].CreatedAt)
+		ret[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]Feedback{{FeedbackKey: FeedbackKey{"a", "0", "0"}, Value: 2, Timestamp: timestamp, Updated: timestamp, Comment: ""}}, ret)
 	// put duplicate feedback
@@ -585,8 +595,8 @@ func (suite *baseTestSuite) TestFeedback() {
 	ret, err = suite.GetUserItemFeedback(ctx, "0", "0", "a")
 	suite.NoError(err)
 	for i := range ret {
-		suite.NotZero(ret[i].UpdateAt)
-		ret[i].UpdateAt = time.Time{}
+		suite.NotZero(ret[i].CreatedAt)
+		ret[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]Feedback{{FeedbackKey: FeedbackKey{"a", "0", "0"}, Value: 1, Timestamp: timestamp, Updated: timestamp, Comment: ""}}, ret)
 }
@@ -904,16 +914,16 @@ func (suite *baseTestSuite) TestDeleteFeedback() {
 	ret, err := suite.GetUserItemFeedback(ctx, "2", "3")
 	suite.NoError(err)
 	for i := range ret {
-		suite.NotZero(ret[i].UpdateAt)
-		ret[i].UpdateAt = time.Time{}
+		suite.NotZero(ret[i].CreatedAt)
+		ret[i].CreatedAt = time.Time{}
 	}
 	suite.ElementsMatch([]Feedback{feedbacks[0], feedbacks[1], feedbacks[2]}, ret)
 	feedbackType2 := "type2"
 	ret, err = suite.GetUserItemFeedback(ctx, "2", "3", feedbackType2)
 	suite.NoError(err)
 	for i := range ret {
-		suite.NotZero(ret[i].UpdateAt)
-		ret[i].UpdateAt = time.Time{}
+		suite.NotZero(ret[i].CreatedAt)
+		ret[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]Feedback{feedbacks[1]}, ret)
 	// delete user-item feedback
@@ -997,16 +1007,16 @@ func (suite *baseTestSuite) TestTimeLimit() {
 	_, retFeedback, err := suite.GetFeedback(ctx, "", 100, &timeLimit, new(time.Now()))
 	suite.NoError(err)
 	for i := range retFeedback {
-		suite.NotZero(retFeedback[i].UpdateAt)
-		retFeedback[i].UpdateAt = time.Time{}
+		suite.NotZero(retFeedback[i].CreatedAt)
+		retFeedback[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]Feedback{feedbacks[4], feedbacks[3], feedbacks[2]}, retFeedback)
 	typeFilter := "type1"
 	_, retFeedback, err = suite.GetFeedback(ctx, "", 100, &timeLimit, new(time.Now()), typeFilter)
 	suite.NoError(err)
 	for i := range retFeedback {
-		suite.NotZero(retFeedback[i].UpdateAt)
-		retFeedback[i].UpdateAt = time.Time{}
+		suite.NotZero(retFeedback[i].CreatedAt)
+		retFeedback[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]Feedback{feedbacks[4], feedbacks[3]}, retFeedback)
 
