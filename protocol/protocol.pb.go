@@ -272,7 +272,7 @@ type Feedback struct {
 	Comment       string                 `protobuf:"bytes,7,opt,name=comment,proto3" json:"comment,omitempty"`
 	Updated       *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated,proto3" json:"updated,omitempty"`
 	Labels        []byte                 `protobuf:"bytes,9,opt,name=labels,proto3" json:"labels,omitempty"`
-	UpdateAt      *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=update_at,json=updateAt,proto3" json:"update_at,omitempty"`
+	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -370,9 +370,9 @@ func (x *Feedback) GetLabels() []byte {
 	return nil
 }
 
-func (x *Feedback) GetUpdateAt() *timestamppb.Timestamp {
+func (x *Feedback) GetCreatedAt() *timestamppb.Timestamp {
 	if x != nil {
-		return x.UpdateAt
+		return x.CreatedAt
 	}
 	return nil
 }
@@ -1190,7 +1190,7 @@ const file_protocol_proto_rawDesc = "" +
 	"\ttimestamp\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x16\n" +
 	"\x06labels\x18\x06 \x01(\fR\x06labels\x12\x18\n" +
 	"\acomment\x18\a \x01(\tR\acomment\x127\n" +
-	"\tupdate_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bupdateAt\"\xf0\x02\n" +
+	"\tupdate_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bupdateAt\"\xf2\x02\n" +
 	"\bFeedback\x12\x1c\n" +
 	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12#\n" +
 	"\rfeedback_type\x18\x02 \x01(\tR\ffeedbackType\x12\x17\n" +
@@ -1200,9 +1200,10 @@ const file_protocol_proto_rawDesc = "" +
 	"\ttimestamp\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x18\n" +
 	"\acomment\x18\a \x01(\tR\acomment\x124\n" +
 	"\aupdated\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\aupdated\x12\x16\n" +
-	"\x06labels\x18\t \x01(\fR\x06labels\x127\n" +
-	"\tupdate_at\x18\n" +
-	" \x01(\v2\x1a.google.protobuf.TimestampR\bupdateAt\"\xe9\x01\n" +
+	"\x06labels\x18\t \x01(\fR\x06labels\x129\n" +
+	"\n" +
+	"created_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xe9\x01\n" +
 	"\x04Meta\x12\x16\n" +
 	"\x06config\x18\x01 \x01(\tR\x06config\x12G\n" +
 	" collaborative_filtering_model_id\x18\x03 \x01(\x03R\x1dcollaborativeFilteringModelId\x12<\n" +
@@ -1309,7 +1310,7 @@ var file_protocol_proto_depIdxs = []int32{
 	20, // 2: protocol.Item.update_at:type_name -> google.protobuf.Timestamp
 	20, // 3: protocol.Feedback.timestamp:type_name -> google.protobuf.Timestamp
 	20, // 4: protocol.Feedback.updated:type_name -> google.protobuf.Timestamp
-	20, // 5: protocol.Feedback.update_at:type_name -> google.protobuf.Timestamp
+	20, // 5: protocol.Feedback.created_at:type_name -> google.protobuf.Timestamp
 	0,  // 6: protocol.NodeInfo.node_type:type_name -> protocol.NodeType
 	7,  // 7: protocol.PushProgressRequest.progress:type_name -> protocol.Progress
 	20, // 8: protocol.UploadBlobRequest.timestamp:type_name -> google.protobuf.Timestamp

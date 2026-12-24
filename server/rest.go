@@ -685,7 +685,7 @@ func (s *RestServer) SearchDocuments(collection, subset string, categories []str
 
 	readItems := mapset.NewSet[string]()
 	if userId != "" {
-		feedback, err := s.DataClient.GetUserFeedback(ctx, userId, s.Config.Now())
+		feedback, err := s.DataClient.GetUserFeedback(ctx, userId, nil, s.Config.Now())
 		if err != nil {
 			InternalServerError(response, err)
 			return
@@ -758,7 +758,7 @@ func (s *RestServer) getLatest(request *restful.Request, response *restful.Respo
 
 	readItems := mapset.NewSet[string]()
 	if userId != "" {
-		feedback, err := s.DataClient.GetUserFeedback(ctx, userId, s.Config.Now())
+		feedback, err := s.DataClient.GetUserFeedback(ctx, userId, nil, s.Config.Now())
 		if err != nil {
 			InternalServerError(response, err)
 			return
@@ -860,7 +860,7 @@ func (s *RestServer) SearchItemToItem(itemToItemConfig config.ItemToItemConfig, 
 	}
 	readItems := mapset.NewSet[string]()
 	if userId := request.QueryParameter("user-id"); userId != "" {
-		feedback, err := s.DataClient.GetUserFeedback(ctx, userId, s.Config.Now())
+		feedback, err := s.DataClient.GetUserFeedback(ctx, userId, nil, s.Config.Now())
 		if err != nil {
 			InternalServerError(response, err)
 			return
@@ -1493,7 +1493,7 @@ func (s *RestServer) getTypedFeedbackByUser(request *restful.Request, response *
 		return
 	}
 	userId := request.PathParameter("user-id")
-	feedback, err := s.DataClient.GetUserFeedback(ctx, userId, s.Config.Now(), feednackTypeExpr)
+	feedback, err := s.DataClient.GetUserFeedback(ctx, userId, nil, s.Config.Now(), feednackTypeExpr)
 	if err != nil {
 		InternalServerError(response, err)
 		return
@@ -1508,7 +1508,7 @@ func (s *RestServer) getFeedbackByUser(request *restful.Request, response *restf
 		ctx = request.Request.Context()
 	}
 	userId := request.PathParameter("user-id")
-	feedback, err := s.DataClient.GetUserFeedback(ctx, userId, s.Config.Now())
+	feedback, err := s.DataClient.GetUserFeedback(ctx, userId, nil, s.Config.Now())
 	if err != nil {
 		InternalServerError(response, err)
 		return

@@ -354,8 +354,8 @@ func (suite *MasterAPITestSuite) TestImportFeedback() {
 	_, feedback, err := suite.DataClient.GetFeedback(ctx, "", 100, nil, new(time.Now()))
 	suite.NoError(err)
 	for i := range feedback {
-		suite.NotZero(feedback[i].UpdateAt)
-		feedback[i].UpdateAt = time.Time{}
+		suite.NotZero(feedback[i].CreatedAt)
+		feedback[i].CreatedAt = time.Time{}
 	}
 	suite.Equal([]data.Feedback{
 		{FeedbackType: "click", UserId: "0", ItemId: "2"},
@@ -1128,8 +1128,8 @@ func (suite *MasterAPITestSuite) TestDumpAndRestore() {
 	suite.NoError(err)
 	if suite.Equal(len(feedback), len(returnFeedback)) {
 		for i := range returnFeedback {
-			suite.False(returnFeedback[i].UpdateAt.IsZero())
-			returnFeedback[i].UpdateAt = time.Time{}
+			suite.False(returnFeedback[i].CreatedAt.IsZero())
+			returnFeedback[i].CreatedAt = time.Time{}
 		}
 		suite.Equal(feedback, returnFeedback)
 	}
@@ -1264,8 +1264,8 @@ func (suite *MasterAPITestSuite) TestExportAndImport() {
 	suite.NoError(err)
 	if suite.Equal(len(feedback), len(returnFeedback)) {
 		for i := range returnFeedback {
-			suite.False(returnFeedback[i].UpdateAt.IsZero())
-			returnFeedback[i].UpdateAt = time.Time{}
+			suite.False(returnFeedback[i].CreatedAt.IsZero())
+			returnFeedback[i].CreatedAt = time.Time{}
 		}
 		suite.Equal(feedback, returnFeedback)
 	}

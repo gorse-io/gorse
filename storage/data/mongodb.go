@@ -27,6 +27,7 @@ import (
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -178,9 +179,7 @@ func (db *MongoDB) Init() error {
 		return errors.WithStack(err)
 	}
 	_, err = d.Collection(db.FeedbackTable()).Indexes().CreateOne(ctx, mongo.IndexModel{
-		Keys: bson.M{
-			"feedbackkey.userid": 1,
-		},
+		Keys: bson.D{{Key: "feedbackkey.userid", Value: 1}, {Key: "created_at", Value: 1}},
 	})
 	if err != nil {
 		return errors.WithStack(err)
@@ -781,15 +780,18 @@ func (db *MongoDB) GetUserStream(ctx context.Context, batchSize int) (chan []Use
 }
 
 // GetUserFeedback returns feedback of a user from MongoDB.
-func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
+func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, createdAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
 	c := db.client.Database(db.dbName).Collection(db.FeedbackTable())
 	var r *mongo.Cursor
 	var err error
 	filter := bson.M{
 		"feedbackkey.userid": bson.M{"$eq": userId},
 	}
+	if createdAfter != nil {
+		filter["created_at"] = bson.M{"$gte": *createdAfter}
+	}
 	if endTime != nil {
-		filter["timestamp"] = bson.M{"$lte": endTime}
+		filter["timestamp"] = bson.M{"$lte": *endTime}
 	}
 	if len(feedbackTypes) > 0 {
 		var conditions []bson.M
@@ -812,7 +814,7 @@ func (db *MongoDB) GetUserFeedback(ctx context.Context, userId string, endTime *
 		feedback.Labels = unpack(feedback.Labels)
 		feedbacks = append(feedbacks, feedback)
 	}
-	return feedbacks, nil
+	return feedbacks, errors.WithStack(r.Err())
 }
 
 // BatchInsertFeedback returns multiple feedback into MongoDB.
@@ -888,7 +890,7 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 	for _, f := range feedback {
 		if users.Contains(f.UserId) && items.Contains(f.ItemId) {
 			f.Updated = f.Timestamp
-			f.UpdateAt = time.Now().UTC()
+			f.CreatedAt = lo.Latest(time.Now(), f.Timestamp).UTC()
 			model := mongo.NewUpdateOneModel().
 				SetUpsert(true).
 				SetFilter(bson.M{
@@ -900,6 +902,7 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 				model.SetUpdate(bson.M{
 					"$setOnInsert": bson.M{
 						"feedbackkey": f.FeedbackKey,
+						"created_at":  f.CreatedAt,
 					},
 					"$inc": bson.M{
 						"value": f.Value,
@@ -911,9 +914,8 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 						"updated": f.Updated,
 					},
 					"$set": bson.M{
-						"labels":   f.Labels,
-						"comment":  f.Comment,
-						"updateat": f.UpdateAt,
+						"labels":  f.Labels,
+						"comment": f.Comment,
 					},
 				})
 			}

@@ -77,7 +77,7 @@ func feedbackToPB(feedback []Feedback) ([]*protocol.Feedback, error) {
 			Value:        f.Value,
 			Timestamp:    timestamppb.New(f.Timestamp),
 			Updated:      timestamppb.New(f.Updated),
-			UpdateAt:     timestamppb.New(f.UpdateAt),
+			CreatedAt:    timestamppb.New(f.CreatedAt),
 			Labels:       labels,
 			Comment:      f.Comment,
 		}
@@ -101,7 +101,7 @@ func feedbackFromPB(pbFeedback []*protocol.Feedback) ([]Feedback, error) {
 			Value:        f.Value,
 			Timestamp:    f.Timestamp.AsTime(),
 			Updated:      f.Updated.AsTime(),
-			UpdateAt:     timeFromPB(f.UpdateAt),
+			CreatedAt:    timeFromPB(f.CreatedAt),
 			Labels:       labels,
 			Comment:      f.Comment,
 		}
@@ -374,7 +374,10 @@ func (p *ProxyServer) GetUsers(ctx context.Context, in *protocol.GetUsersRequest
 }
 
 func (p *ProxyServer) GetUserFeedback(ctx context.Context, in *protocol.GetUserFeedbackRequest) (*protocol.GetFeedbackResponse, error) {
-	var endTime *time.Time
+	var createdAfter, endTime *time.Time
+	if in.CreatedAfter != nil {
+		createdAfter = new(in.CreatedAfter.AsTime())
+	}
 	if in.EndTime != nil {
 		endTime = new(in.EndTime.AsTime())
 	}
@@ -382,7 +385,7 @@ func (p *ProxyServer) GetUserFeedback(ctx context.Context, in *protocol.GetUserF
 	for i, t := range in.FeedbackTypes {
 		types[i].FromPB(t)
 	}
-	feedback, err := p.database.GetUserFeedback(ctx, in.UserId, endTime, types...)
+	feedback, err := p.database.GetUserFeedback(ctx, in.UserId, createdAfter, endTime, types...)
 	if err != nil {
 		return nil, err
 	}
@@ -922,8 +925,11 @@ func (p ProxyClient) GetUsers(ctx context.Context, cursor string, n int) (string
 	return resp.Cursor, users, nil
 }
 
-func (p ProxyClient) GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
+func (p ProxyClient) GetUserFeedback(ctx context.Context, userId string, createdAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error) {
 	req := &protocol.GetUserFeedbackRequest{UserId: userId}
+	if createdAfter != nil {
+		req.CreatedAfter = timestamppb.New(*createdAfter)
+	}
 	if endTime != nil {
 		req.EndTime = timestamppb.New(*endTime)
 	}

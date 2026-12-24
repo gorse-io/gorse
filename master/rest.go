@@ -1006,7 +1006,7 @@ func (m *Master) getUserFeedback(request *restful.Request, response *restful.Res
 	}
 
 	userId := request.PathParameter("user-id")
-	feedback, err := m.DataClient.GetUserFeedback(ctx, userId, m.Config.Now(), feedbackTypeExpressions...)
+	feedback, err := m.DataClient.GetUserFeedback(ctx, userId, nil, m.Config.Now(), feedbackTypeExpressions...)
 	if err != nil {
 		server.InternalServerError(response, err)
 		return
@@ -1302,7 +1302,7 @@ func (m *Master) getRankerPrompt(request *restful.Request, response *restful.Res
 		}
 		return
 	}
-	feedbacks, err := m.DataClient.GetUserFeedback(ctx, userId, m.Config.Now(), m.Config.Recommend.DataSource.PositiveFeedbackTypes...)
+	feedbacks, err := m.DataClient.GetUserFeedback(ctx, userId, nil, m.Config.Now(), m.Config.Recommend.DataSource.PositiveFeedbackTypes...)
 	if err != nil {
 		server.InternalServerError(response, err)
 		return

@@ -155,8 +155,7 @@ type Feedback struct {
 	Updated     time.Time `gorm:"column:updated" mapstructure:"updated"`
 	Labels      any       `gorm:"serializer:json" mapstructure:"labels"`
 	Comment     string    `gorm:"column:comment" mapstructure:"comment"`
-	// UpdateAt is the latest database write time, assigned by storage, not callers.
-	UpdateAt time.Time `gorm:"column:update_at" mapstructure:"-" json:"-"`
+	CreatedAt   time.Time `bson:"created_at" gorm:"column:created_at" mapstructure:"-" json:"-"`
 }
 
 // SortFeedbacks sorts feedback from latest to oldest.
@@ -288,7 +287,8 @@ type Database interface {
 	// ModifyUser applies an RFC 7396 merge patch to Labels when mergeLabels is true.
 	ModifyUser(ctx context.Context, userId string, patch UserPatch, mergeLabels bool) error
 	GetUsers(ctx context.Context, cursor string, n int) (string, []User, error)
-	GetUserFeedback(ctx context.Context, userId string, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
+	// GetUserFeedback applies CreatedAt >= createdAfter and Timestamp <= endTime when set.
+	GetUserFeedback(ctx context.Context, userId string, createdAfter, endTime *time.Time, feedbackTypes ...expression.FeedbackTypeExpression) ([]Feedback, error)
 	GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error)
 	DeleteUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) (int, error)
 	BatchInsertFeedback(ctx context.Context, feedback []Feedback, insertUser, insertItem, overwrite bool) error
