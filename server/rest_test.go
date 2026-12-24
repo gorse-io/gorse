@@ -2156,6 +2156,38 @@ func (c *sessionDataClient) BatchGetItems(ctx context.Context, ids []string, opt
 	return c.Database.BatchGetItems(ctx, ids, opts)
 }
 
+func (suite *ServerTestSuite) TestSessionRecommendEmbedding() {
+	ctx := suite.T().Context()
+	cfg := config.ItemToItemConfig{Name: "embedding", Type: "embedding", Column: "item.Labels.embedding"}
+	suite.Config.Recommend.ItemToItem = []config.ItemToItemConfig{cfg}
+	suite.Config.Recommend.DataSource.PositiveFeedbackTypes = []expression.FeedbackTypeExpression{
+		expression.MustParseFeedbackTypeExpression("like")}
+	collection := vectors.ItemToItemCollection(cfg.Name)
+	suite.Require().NoError(suite.VectorClient.AddCollection(ctx, collection, 2, vectors.Cosine, vectors.VectorConfig{}))
+	suite.Require().NoError(suite.VectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "a", Values: []float32{1, 0}},
+		{Id: "b", Values: []float32{-1, 0}},
+	}))
+	suite.Require().NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{
+		{ItemId: "a", Labels: map[string]any{"embedding": []float32{1, 0}}},
+		{ItemId: "b"},
+	}))
+
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/session/recommend").
+		Header("X-API-Key", apiKey).
+		JSON([]data.Feedback{
+			{FeedbackType: "like", ItemId: "a"},
+			{FeedbackType: "like", ItemId: "missing"},
+			{FeedbackType: "like", ItemId: "a"},
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		Body(suite.marshal([]cache.Score{{Id: "b", Score: -2}})).
+		End()
+}
+
 func (suite *ServerTestSuite) TestSessionRecommend() {
 	ctx := suite.T().Context()
 	suite.Config.Recommend.ContextSize = 4

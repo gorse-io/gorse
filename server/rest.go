@@ -35,6 +35,7 @@ import (
 	"github.com/gorse-io/gorse/common/heap"
 	"github.com/gorse-io/gorse/common/jsonutil"
 	"github.com/gorse-io/gorse/common/log"
+	"github.com/gorse-io/gorse/common/parallel"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/logics"
 	"github.com/gorse-io/gorse/storage"
@@ -1162,16 +1163,26 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 	// Only feedback with visible neighbors consumes context. Limit each batch
 	// to the remaining budget so no query runs beyond the cutoff.
 	candidates := make(map[string]float64)
-	batch := logics.ItemToItemBatch{Config: itemToItemConfig, DataClient: s.DataClient, VectorClient: s.VectorClient}
 	remaining := s.Config.Recommend.ContextSize
 	for len(userFeedback) > 0 && remaining > 0 {
 		size := min(len(userFeedback), remaining, 32)
 		ids := userFeedback[:size]
 		userFeedback = userFeedback[size:]
-		neighbors, err := batch.Query(ctx, lo.Uniq(ids), s.Config.Recommend.CacheSize)
+
+		uniqueIDs := lo.Uniq(ids)
+		results := make([][]cache.Score, len(uniqueIDs))
+		err := parallel.Parallel(ctx, len(uniqueIDs), min(8, len(uniqueIDs)), func(_, i int) error {
+			var err error
+			results[i], err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, uniqueIDs[i], nil, s.Config.Recommend.CacheSize)
+			return err
+		})
 		if err != nil {
 			BadRequest(response, err)
 			return
+		}
+		neighbors := make(map[string][]cache.Score, len(uniqueIDs))
+		for i, id := range uniqueIDs {
+			neighbors[id] = results[i]
 		}
 		visible, err := s.visibleSessionItems(ctx, neighbors, categories)
 		if err != nil {
