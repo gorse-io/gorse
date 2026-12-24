@@ -1312,7 +1312,7 @@ func (d *SQLDatabase) BatchInsertFeedback(ctx context.Context, feedback []Feedba
 				memo[lo.Tuple3[string, string, string]{f.FeedbackType, f.UserId, f.ItemId}] = struct{}{}
 				f.Timestamp = d.normalizeTimestampForWrite(f.Timestamp)
 				f.Updated = f.Timestamp
-				f.UpdateAt = time.Now().UTC()
+				f.UpdateAt = lo.Latest(time.Now(), f.Timestamp).UTC()
 				rows = append(rows, f)
 			}
 		}
@@ -1332,21 +1332,21 @@ func (d *SQLDatabase) BatchInsertFeedback(ctx context.Context, feedback []Feedba
 			values["updated"] = clause.Column{Raw: true, Name: "GREATEST(updated, VALUES(updated))"}
 			values["labels"] = clause.Column{Raw: true, Name: "VALUES(labels)"}
 			values["comment"] = clause.Column{Raw: true, Name: "VALUES(comment)"}
-			values["update_at"] = clause.Column{Raw: true, Name: "VALUES(update_at)"}
+			values["update_at"] = gorm.Expr("GREATEST(?, LEAST(time_stamp, VALUES(time_stamp)))", time.Now().UTC())
 		case Postgres:
 			values["value"] = clause.Column{Raw: true, Name: fmt.Sprintf("%s.value + EXCLUDED.value", d.FeedbackTable())}
 			values["time_stamp"] = clause.Column{Raw: true, Name: fmt.Sprintf("LEAST(%s.time_stamp, EXCLUDED.time_stamp)", d.FeedbackTable())}
 			values["updated"] = clause.Column{Raw: true, Name: fmt.Sprintf("GREATEST(%s.updated, EXCLUDED.updated)", d.FeedbackTable())}
 			values["labels"] = clause.Column{Raw: true, Name: "EXCLUDED.labels"}
 			values["comment"] = clause.Column{Raw: true, Name: "EXCLUDED.comment"}
-			values["update_at"] = clause.Column{Raw: true, Name: "EXCLUDED.update_at"}
+			values["update_at"] = gorm.Expr(fmt.Sprintf("GREATEST(?, LEAST(%s.time_stamp, EXCLUDED.time_stamp))", d.FeedbackTable()), time.Now().UTC())
 		case SQLite:
 			values["value"] = clause.Column{Raw: true, Name: "value + excluded.value"}
 			values["time_stamp"] = clause.Column{Raw: true, Name: "MIN(time_stamp, excluded.time_stamp)"}
 			values["updated"] = clause.Column{Raw: true, Name: "MAX(updated, excluded.updated)"}
 			values["labels"] = clause.Column{Raw: true, Name: "excluded.labels"}
 			values["comment"] = clause.Column{Raw: true, Name: "excluded.comment"}
-			values["update_at"] = clause.Column{Raw: true, Name: "excluded.update_at"}
+			values["update_at"] = gorm.Expr("MAX(?, MIN(time_stamp, excluded.time_stamp))", time.Now().UTC())
 		}
 		updates = clause.Assignments(values)
 	}

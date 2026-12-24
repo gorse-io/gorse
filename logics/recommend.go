@@ -16,9 +16,7 @@ package logics
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -69,30 +67,24 @@ type RecommenderFunc func(ctx context.Context) ([]cache.Score, string, error)
 func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, dataClient data.Database, vectorClient vectors.Database, online bool, userId string, categories []string) (*Recommender, error) {
 	ctx := context.Background()
 	now := time.Now()
-	var updateAfter, endTime *time.Time
+	var updateAfter *time.Time
 	var readFilter *bloom.BloomFilter
-	if online {
-		endTime = &now
-		if !config.Replacement.EnableReplacement && cacheClient != nil {
-			readFilter, updateAfter = loadReadBloomFilter(ctx, cacheClient, userId, now)
+	if online && !config.Replacement.EnableReplacement && cacheClient != nil {
+		raw, err := cacheClient.Get(ctx, cache.Key(cache.ReadBloomFilter, userId)).Bytes()
+		var cached protocol.ReadBloomFilter
+		var filter bloom.BloomFilter
+		if err == nil && proto.Unmarshal(raw, &cached) == nil && cached.CutoffTime.IsValid() {
+			cutoff := cached.CutoffTime.AsTime()
+			if !cutoff.After(now) && filter.UnmarshalBinary(cached.Filter) == nil &&
+				filter.Cap() > 0 && filter.K() > 0 && filter.Cap() == filter.BitSet().Len() {
+				readFilter = &filter
+				updateAfter = &cutoff
+			}
 		}
 	}
-	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, updateAfter, endTime)
+	userFeedback, err := dataClient.GetUserFeedback(ctx, userId, updateAfter, &now)
 	if err != nil {
 		return nil, errors.WithStack(err)
-	}
-	cutoff := now
-	if !online {
-		// Keep delayed writes out of the snapshot but within the next UpdateAt query.
-		userFeedback = slices.DeleteFunc(userFeedback, func(f data.Feedback) bool {
-			if !f.Timestamp.After(now) {
-				return false
-			}
-			if f.UpdateAt.Before(cutoff) {
-				cutoff = f.UpdateAt
-			}
-			return true
-		})
 	}
 	excludeSet := mapset.NewSet[string]()
 	coldstart := true
@@ -113,7 +105,7 @@ func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, d
 		vectorClient:   vectorClient,
 		userId:         userId,
 		userFeedback:   userFeedback,
-		feedbackCutoff: cutoff,
+		feedbackCutoff: now,
 		online:         online,
 		coldstart:      coldstart,
 		categories:     categories,
@@ -122,37 +114,7 @@ func NewRecommender(config config.RecommendConfig, cacheClient cache.Database, d
 	}, nil
 }
 
-func loadReadBloomFilter(ctx context.Context, client cache.Database, userId string, now time.Time) (*bloom.BloomFilter, *time.Time) {
-	raw, err := client.Get(ctx, cache.Key(cache.ReadBloomFilter, userId)).Bytes()
-	if err != nil || len(raw) == 0 {
-		return nil, nil
-	}
-	var cached protocol.ReadBloomFilter
-	if proto.Unmarshal(raw, &cached) != nil || cached.CutoffTime == nil {
-		return nil, nil
-	}
-	cutoff := cached.CutoffTime.AsTime()
-	if !cutoff.After(time.Unix(0, 0)) || cutoff.After(now) {
-		return nil, nil
-	}
-	// The decoder allocates the declared bitset before reading its contents.
-	// Check the three uint64 header fields before decoding untrusted cache data.
-	buf := cached.Filter
-	if len(buf) < 24 {
-		return nil, nil
-	}
-	m, k, bits := binary.BigEndian.Uint64(buf), binary.BigEndian.Uint64(buf[8:]), binary.BigEndian.Uint64(buf[16:])
-	if m == 0 || m != bits || k == 0 || k > 64 || bits > uint64(len(buf)-24)*8 {
-		return nil, nil
-	}
-	var filter bloom.BloomFilter
-	if filter.UnmarshalBinary(buf) != nil {
-		return nil, nil
-	}
-	return &filter, &cutoff
-}
-
-func (r *Recommender) isExcluded(itemId string) bool {
+func (r *Recommender) IsExcluded(itemId string) bool {
 	return r.excludeSet.Contains(itemId) || (r.readFilter != nil && r.readFilter.TestString(itemId))
 }
 
@@ -188,7 +150,7 @@ func (r *Recommender) Recommend(ctx context.Context, limit int) (result []cache.
 		}
 		result = make([]cache.Score, 0, len(scores))
 		for _, score := range scores {
-			if !r.isExcluded(score.Id) {
+			if !r.IsExcluded(score.Id) {
 				r.excludeSet.Add(score.Id)
 				result = append(result, score)
 			}
@@ -264,7 +226,7 @@ func (r *Recommender) recommendLatest(ctx context.Context) ([]cache.Score, strin
 	}
 	scores := make([]cache.Score, 0, len(items))
 	for _, item := range items {
-		if !r.isExcluded(item.ItemId) {
+		if !r.IsExcluded(item.ItemId) {
 			scores = append(scores, cache.Score{
 				Id:         item.ItemId,
 				Score:      float64(item.Timestamp.Unix()),
@@ -295,7 +257,7 @@ func (r *Recommender) recommendNonPersonalized(name string) RecommenderFunc {
 		}
 		// remove excluded items
 		return lo.Filter(items, func(item cache.Score, index int) bool {
-			return !r.isExcluded(item.Id)
+			return !r.IsExcluded(item.Id)
 		}), digest, nil
 	}
 }
@@ -313,7 +275,7 @@ func (r *Recommender) recommendCollaborative(ctx context.Context) ([]cache.Score
 	}
 	// remove excluded items
 	return lo.Filter(items, func(item cache.Score, index int) bool {
-		return !r.isExcluded(item.Id)
+		return !r.IsExcluded(item.Id)
 	}), digest, nil
 }
 
@@ -363,7 +325,7 @@ func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
 				return nil, "", errors.WithStack(err)
 			}
 			for _, neighbor := range neighbors {
-				if !r.isExcluded(neighbor.Id) {
+				if !r.IsExcluded(neighbor.Id) {
 					scores[neighbor.Id] += neighbor.Score
 					categories[neighbor.Id] = neighbor.Categories
 				}
@@ -401,7 +363,7 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 			}
 			// add unseen items
 			for _, feedback := range feedbacks {
-				if !r.isExcluded(feedback.ItemId) {
+				if !r.IsExcluded(feedback.ItemId) {
 					scores[feedback.ItemId] += user.Score
 				}
 			}
@@ -471,7 +433,7 @@ func (r *Recommender) recommendExternal(name string) RecommenderFunc {
 		}
 		scores := make([]cache.Score, 0, len(items))
 		for _, itemId := range items {
-			if !r.isExcluded(itemId) {
+			if !r.IsExcluded(itemId) {
 				scores = append(scores, cache.Score{
 					Id: itemId,
 				})

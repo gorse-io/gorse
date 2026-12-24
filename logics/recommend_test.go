@@ -127,8 +127,8 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	r, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, user, nil)
 	suite.Require().NoError(err)
 	suite.Len(r.UserFeedback(), 4)
-	suite.False(r.isExcluded("old"))
-	suite.True(r.isExcluded("negative"))
+	suite.False(r.IsExcluded("old"))
+	suite.True(r.IsExcluded("negative"))
 
 	cfg.Replacement.EnableReplacement = false
 	badFilter, err := proto.Marshal(&protocol.ReadBloomFilter{CutoffTime: timestamppb.New(cutoff), Filter: make([]byte, 24)})
@@ -143,7 +143,7 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 		suite.Require().NoError(err)
 		suite.Nil(r.readFilter)
 		suite.Len(r.UserFeedback(), 4)
-		suite.True(r.isExcluded("old"))
+		suite.True(r.IsExcluded("old"))
 	}
 }
 

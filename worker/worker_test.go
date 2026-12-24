@@ -252,7 +252,9 @@ func (suite *WorkerTestSuite) TestReadBloomFilter() {
 	var cachedA protocol.ReadBloomFilter
 	suite.Require().NoError(proto.Unmarshal(rawA, &cachedA))
 	cutoff := cachedA.CutoffTime.AsTime()
-	suite.Equal(delayed[0].UpdateAt.UTC().Add(-suite.Config.Server.ClockError), cutoff)
+	suite.GreaterOrEqual(cutoff, start)
+	suite.LessOrEqual(cutoff, end)
+	suite.True(delayed[0].UpdateAt.Equal(delayed[0].Timestamp))
 	var filterA bloom.BloomFilter
 	suite.Require().NoError(filterA.UnmarshalBinary(cachedA.Filter))
 	suite.True(filterA.TestString("seen"))

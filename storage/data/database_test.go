@@ -255,16 +255,17 @@ func (suite *baseTestSuite) TestUsers() {
 
 func (suite *baseTestSuite) TestGetUserFeedbackUpdateAfter() {
 	ctx := suite.T().Context()
-	end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	end := time.Now().UTC().Truncate(time.Second)
 	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
 		{FeedbackKey: FeedbackKey{"view", "u", "first"}, Timestamp: end},
 	}, true, true, true))
 
 	// Separate the writes even on stores with millisecond precision.
 	time.Sleep(time.Millisecond)
+	future := end.Add(time.Hour)
 	suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{
 		{FeedbackKey: FeedbackKey{"view", "u", "second"}, Timestamp: end.Add(-2 * time.Hour)},
-		{FeedbackKey: FeedbackKey{"view", "u", "future"}, Timestamp: end.Add(time.Second)},
+		{FeedbackKey: FeedbackKey{"view", "u", "future"}, Timestamp: future},
 	}, true, true, true))
 
 	feedback, err := suite.GetUserFeedback(ctx, "u", nil, &end)
@@ -284,6 +285,48 @@ func (suite *baseTestSuite) TestGetUserFeedbackUpdateAfter() {
 	feedback, err = suite.GetUserFeedback(ctx, "u", &updateAfter, nil)
 	suite.Require().NoError(err)
 	suite.ElementsMatch([]string{"second", "future"}, lo.Map(feedback, func(f Feedback, _ int) string { return f.ItemId }))
+
+	// A delayed write becomes visible exactly at its timestamp, even when
+	// the snapshot was taken after the write.
+	cutoff := future.Add(-time.Minute)
+	feedback, err = suite.GetUserFeedback(ctx, "u", &cutoff, &cutoff)
+	suite.Require().NoError(err)
+	suite.Empty(feedback)
+	feedback, err = suite.GetUserFeedback(ctx, "u", &cutoff, &future)
+	suite.Require().NoError(err)
+	suite.Require().Len(feedback, 1)
+	suite.Equal("future", feedback[0].ItemId)
+	suite.True(feedback[0].UpdateAt.Equal(future))
+}
+
+func (suite *baseTestSuite) TestFeedbackUpdateAtOnConflict() {
+	ctx := suite.T().Context()
+	now := time.Now().UTC().Truncate(time.Second)
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	write := func(timestamp time.Time, overwrite bool) Feedback {
+		f := Feedback{FeedbackKey: FeedbackKey{"view", "u", "i"}, Timestamp: timestamp}
+		suite.Require().NoError(suite.BatchInsertFeedback(ctx, []Feedback{f}, true, true, overwrite))
+		feedback, err := suite.GetUserFeedback(ctx, "u", nil, nil)
+		suite.Require().NoError(err)
+		suite.Require().Len(feedback, 1)
+		return feedback[0]
+	}
+
+	f := write(future, false)
+	suite.True(f.UpdateAt.Equal(future))
+	f = write(future.Add(time.Hour), false)
+	suite.True(f.UpdateAt.Equal(future))
+	suite.True(f.Updated.Equal(future.Add(time.Hour)))
+
+	// A merge uses the earliest timestamp, even if the incoming event is delayed.
+	for _, timestamp := range []time.Time{past, future} {
+		f = write(timestamp, false)
+		suite.True(f.Timestamp.Equal(past))
+		suite.GreaterOrEqual(f.UpdateAt, now)
+		suite.Less(f.UpdateAt, now.Add(time.Minute))
+	}
+	f = write(future, true)
+	suite.True(f.UpdateAt.Equal(future))
 }
 
 func (suite *baseTestSuite) TestFeedback() {

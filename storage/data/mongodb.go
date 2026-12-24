@@ -27,6 +27,7 @@ import (
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -889,33 +890,26 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 	for _, f := range feedback {
 		if users.Contains(f.UserId) && items.Contains(f.ItemId) {
 			f.Updated = f.Timestamp
-			f.UpdateAt = time.Now().UTC()
 			model := mongo.NewUpdateOneModel().
 				SetUpsert(true).
 				SetFilter(bson.M{
 					"feedbackkey": f.FeedbackKey,
 				})
 			if overwrite {
+				f.UpdateAt = lo.Latest(time.Now(), f.Timestamp).UTC()
 				model.SetUpdate(bson.M{"$set": f})
 			} else {
-				model.SetUpdate(bson.M{
-					"$setOnInsert": bson.M{
-						"feedbackkey": f.FeedbackKey,
-					},
-					"$inc": bson.M{
-						"value": f.Value,
-					},
-					"$min": bson.M{
-						"timestamp": f.Timestamp,
-					},
-					"$max": bson.M{
-						"updated": f.Updated,
-					},
-					"$set": bson.M{
-						"labels":   f.Labels,
-						"comment":  f.Comment,
-						"updateat": f.UpdateAt,
-					},
+				model.SetUpdate([]bson.M{
+					{"$set": bson.M{
+						"value":     bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$value", 0}}, f.Value}},
+						"timestamp": bson.M{"$min": bson.A{"$timestamp", f.Timestamp}},
+						"updated":   bson.M{"$max": bson.A{"$updated", f.Updated}},
+						"labels":    bson.M{"$literal": f.Labels},
+						"comment":   bson.M{"$literal": f.Comment},
+					}},
+					{"$set": bson.M{
+						"updateat": bson.M{"$max": bson.A{time.Now().UTC(), "$timestamp"}},
+					}},
 				})
 			}
 			models = append(models, model)
