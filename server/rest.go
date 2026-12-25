@@ -21,6 +21,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/pprof"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -829,16 +830,15 @@ func (s *RestServer) getItemToItem(request *restful.Request, response *restful.R
 
 // FilterVisibleItemsByCategories removes hidden items and items that don't contain all required categories.
 func FilterVisibleItemsByCategories(ctx context.Context, dataClient data.Database, scores []cache.Score, categories []string) ([]cache.Score, error) {
-	items, err := dataClient.BatchGetItems(ctx, cache.ConvertDocumentsToValues(scores), data.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
 	visibleItems := mapset.NewSet[string]()
-	for _, item := range items {
-		categoryMatched := len(categories) == 0 || lo.EveryBy(categories, func(category string) bool {
-			return slices.Contains(item.Categories, category)
-		})
-		if !item.IsHidden && categoryMatched {
+	opts := data.GetOptions{SkipHidden: true, ReturnId: true, Categories: categories}
+	// Bound SQL parameter counts for large candidate sets.
+	for chunk := range slices.Chunk(scores, 500) {
+		items, err := dataClient.BatchGetItems(ctx, cache.ConvertDocumentsToValues(chunk), opts)
+		if err != nil {
+			return nil, err
+		}
+		for _, item := range items {
 			visibleItems.Add(item.ItemId)
 		}
 	}
@@ -1082,30 +1082,6 @@ func (s *RestServer) getRecommend(request *restful.Request, response *restful.Re
 	Ok(response, results)
 }
 
-func (s *RestServer) visibleSessionItems(ctx context.Context, neighbors map[string][]cache.Score, categories []string) (map[string]bool, error) {
-	visible := make(map[string]bool)
-	var ids []string
-	for _, scores := range neighbors {
-		for _, score := range scores {
-			if _, ok := visible[score.Id]; !ok {
-				visible[score.Id] = false
-				ids = append(ids, score.Id)
-			}
-		}
-	}
-	// Bound SQL parameter counts even for disjoint neighbor lists.
-	for chunk := range slices.Chunk(ids, 500) {
-		items, err := s.DataClient.BatchGetItems(ctx, chunk, data.GetOptions{SkipHidden: true, ReturnId: true, Categories: categories})
-		if err != nil {
-			return nil, err
-		}
-		for _, item := range items {
-			visible[item.ItemId] = true
-		}
-	}
-	return visible, nil
-}
-
 func (s *RestServer) sessionRecommend(request *restful.Request, response *restful.Response) {
 	ctx := context.Background()
 	if len(s.Config.Recommend.ItemToItem) == 0 {
@@ -1150,6 +1126,7 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 		}
 	}
 	data.SortFeedbacks(dataFeedback)
+	dataFeedback = dataFeedback[:min(len(dataFeedback), s.Config.Recommend.ContextSize)]
 
 	// item-based recommendation
 	var excludeSet = mapset.NewSet[string]()
@@ -1160,57 +1137,45 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 			userFeedback = append(userFeedback, feedback.ItemId)
 		}
 	}
-	// Only feedback with visible neighbors consumes context. Limit each batch
-	// to the remaining budget so no query runs beyond the cutoff.
-	candidates := make(map[string]float64)
-	remaining := s.Config.Recommend.ContextSize
-	for len(userFeedback) > 0 && remaining > 0 {
-		size := min(len(userFeedback), remaining, 32)
-		ids := userFeedback[:size]
-		userFeedback = userFeedback[size:]
 
-		uniqueIDs := lo.Uniq(ids)
-		results := make([][]cache.Score, len(uniqueIDs))
-		err := parallel.Parallel(ctx, len(uniqueIDs), min(8, len(uniqueIDs)), func(_, i int) error {
-			var err error
-			results[i], err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, uniqueIDs[i], nil, s.Config.Recommend.CacheSize)
-			return err
-		})
-		if err != nil {
-			BadRequest(response, err)
-			return
-		}
-		neighbors := make(map[string][]cache.Score, len(uniqueIDs))
-		for i, id := range uniqueIDs {
-			neighbors[id] = results[i]
-		}
-		visible, err := s.visibleSessionItems(ctx, neighbors, categories)
-		if err != nil {
-			InternalServerError(response, err)
-			return
-		}
-		// Replay repeated feedback in order, including seen neighbors when
-		// deciding whether the feedback counts towards the context limit.
-		for _, id := range ids {
-			used := false
-			for _, item := range neighbors[id] {
-				if !visible[item.Id] {
-					continue
-				}
-				used = true
-				if !excludeSet.Contains(item.Id) {
-					candidates[item.Id] += item.Score
-				}
-			}
-			if used {
-				remaining--
+	uniqueIDs := lo.Uniq(userFeedback)
+	results := make([][]cache.Score, len(uniqueIDs))
+	err = parallel.Parallel(ctx, len(uniqueIDs), min(runtime.NumCPU(), len(uniqueIDs)), func(_, i int) error {
+		var err error
+		results[i], err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, uniqueIDs[i], nil, s.Config.Recommend.CacheSize)
+		return err
+	})
+	if err != nil {
+		BadRequest(response, err)
+		return
+	}
+	neighbors := make(map[string][]cache.Score, len(uniqueIDs))
+	for i, id := range uniqueIDs {
+		neighbors[id] = results[i]
+	}
+
+	// Count repeated feedback separately even though each item was queried once.
+	candidates := make(map[string]float64)
+	for _, id := range userFeedback {
+		for _, item := range neighbors[id] {
+			if !excludeSet.Contains(item.Id) {
+				candidates[item.Id] += item.Score
 			}
 		}
 	}
+	aggregated := lo.MapToSlice(candidates, func(id string, score float64) cache.Score {
+		return cache.Score{Id: id, Score: score}
+	})
+	visible, err := FilterVisibleItemsByCategories(ctx, s.DataClient, aggregated, categories)
+	if err != nil {
+		InternalServerError(response, err)
+		return
+	}
+
 	// collect top k
 	filter := heap.NewTopKFilter[string, float64](n + offset)
-	for id, score := range candidates {
-		filter.Push(id, score)
+	for _, item := range visible {
+		filter.Push(item.Id, item.Score)
 	}
 	scores := filter.PopAll()
 	result := lo.Map(scores, func(score heap.Elem[string, float64], _ int) cache.Score {
