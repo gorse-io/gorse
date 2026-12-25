@@ -392,9 +392,9 @@ func (t *Tensor) add(other *Tensor) *Tensor {
 	}
 	if wSize == 1 {
 		floats.AddConst(t.Data[float32](), other.Data[float32]()[0])
-	} else {
-		for i := 0; i < len(t.Data[float32]()); i += wSize {
-			floats.Add(t.Data[float32]()[i:i+wSize], other.Data[float32]())
+	} else if wSize > 1 {
+		for chunk := range slices.Chunk(t.Data[float32](), wSize) {
+			floats.Add(chunk, other.Data[float32]())
 		}
 	}
 	return t

@@ -19,6 +19,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -2145,6 +2146,38 @@ func (suite *ServerTestSuite) TestGetRecommendsLatest() {
 		End()
 }
 
+func (suite *ServerTestSuite) TestSessionRecommendEmbedding() {
+	ctx := suite.T().Context()
+	cfg := config.ItemToItemConfig{Name: "embedding", Type: "embedding", Column: "item.Labels.embedding"}
+	suite.Config.Recommend.ItemToItem = []config.ItemToItemConfig{cfg}
+	suite.Config.Recommend.DataSource.PositiveFeedbackTypes = []expression.FeedbackTypeExpression{
+		expression.MustParseFeedbackTypeExpression("like")}
+	collection := vectors.ItemToItemCollection(cfg.Name)
+	suite.Require().NoError(suite.VectorClient.AddCollection(ctx, collection, 2, vectors.Cosine, vectors.VectorConfig{}))
+	suite.Require().NoError(suite.VectorClient.AddVectors(ctx, collection, []vectors.Vector{
+		{Id: "a", Values: []float32{1, 0}},
+		{Id: "b", Values: []float32{-1, 0}},
+	}))
+	suite.Require().NoError(suite.DataClient.BatchInsertItems(ctx, []data.Item{
+		{ItemId: "a", Labels: map[string]any{"embedding": []float32{1, 0}}},
+		{ItemId: "b"},
+	}))
+
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/session/recommend").
+		Header("X-API-Key", apiKey).
+		JSON([]data.Feedback{
+			{FeedbackType: "like", ItemId: "a"},
+			{FeedbackType: "like", ItemId: "missing"},
+			{FeedbackType: "like", ItemId: "a"},
+		}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		Body(suite.marshal([]cache.Score{{Id: "b", Score: -2}})).
+		End()
+}
+
 func (suite *ServerTestSuite) TestSessionRecommend() {
 	ctx := suite.T().Context()
 	suite.Config.Recommend.ContextSize = 4
@@ -2187,7 +2220,6 @@ func (suite *ServerTestSuite) TestSessionRecommend() {
 		Body(`{"RowAffected": 1}`).
 		End()
 
-	// test fallback
 	feedback := []data.Feedback{
 		{FeedbackType: "a", UserId: "0", ItemId: "1", Timestamp: time.Date(2010, 1, 1, 1, 1, 1, 1, time.UTC)},
 		{FeedbackType: "a", UserId: "0", ItemId: "2", Timestamp: time.Date(2009, 1, 1, 1, 1, 1, 1, time.UTC)},
@@ -2206,6 +2238,52 @@ func (suite *ServerTestSuite) TestSessionRecommend() {
 		Expect(suite.T()).
 		Status(http.StatusOK).
 		Body(suite.marshal([]cache.Score{{Id: "9", Score: 4}, {Id: "8", Score: 3}, {Id: "7", Score: 2}})).
+		End()
+
+	// Count repeated feedback up to the context limit.
+	suite.Config.Recommend.ContextSize = 33
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/session/recommend").
+		Header("X-API-Key", apiKey).
+		JSON(slices.Repeat(feedback[:1], 34)).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		Body(suite.marshal([]cache.Score{{Id: "9", Score: 33}})).
+		End()
+
+	// Only positive feedback consumes context, even when its vector is missing.
+	// Negative feedback takes precedence and only excludes the item.
+	suite.Config.Recommend.ContextSize = 4
+	suite.Config.Recommend.DataSource.NegativeFeedbackTypes = []expression.FeedbackTypeExpression{
+		expression.MustParseFeedbackTypeExpression("a<0")}
+	missing := data.Feedback{
+		FeedbackType: "a",
+		UserId:       "0",
+		ItemId:       "missing",
+		Timestamp:    time.Date(2010, 1, 1, 2, 1, 1, 1, time.UTC),
+	}
+	negative := data.Feedback{
+		FeedbackType: "a",
+		UserId:       "0",
+		ItemId:       "7",
+		Value:        -1,
+		Timestamp:    time.Date(2009, 1, 1, 1, 1, 1, 1, time.UTC),
+	}
+	skipped := data.Feedback{
+		FeedbackType: "skip",
+		UserId:       "0",
+		ItemId:       "8",
+		Timestamp:    time.Date(2006, 1, 1, 1, 1, 1, 1, time.UTC),
+	}
+	apitest.New().
+		Handler(suite.handler).
+		Post("/api/session/recommend").
+		Header("X-API-Key", apiKey).
+		JSON([]data.Feedback{feedback[2], negative, feedback[0], missing, feedback[0], feedback[3], skipped}).
+		Expect(suite.T()).
+		Status(http.StatusOK).
+		Body(suite.marshal([]cache.Score{{Id: "9", Score: 3}})).
 		End()
 	apitest.New().
 		Handler(suite.handler).
