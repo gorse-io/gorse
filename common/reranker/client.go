@@ -23,6 +23,7 @@ import (
 	"net"
 	"net/http"
 
+	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/emicklei/go-restful/v3"
 )
 
@@ -108,6 +109,15 @@ func (c *Client) Rerank(ctx context.Context, req RerankRequest) (*RerankResponse
 	var rerankResp RerankResponse
 	if err := json.Unmarshal(respBody, &rerankResp); err != nil {
 		return nil, err
+	}
+	seen := mapset.NewThreadUnsafeSetWithSize[int](len(rerankResp.Results))
+	for _, result := range rerankResp.Results {
+		if result.Index < 0 || result.Index >= len(req.Documents) {
+			return nil, fmt.Errorf("rerank response index %d out of range for %d documents", result.Index, len(req.Documents))
+		}
+		if !seen.Add(result.Index) {
+			return nil, fmt.Errorf("duplicate document index %d in rerank response", result.Index)
+		}
 	}
 	return &rerankResp, nil
 }
