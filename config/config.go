@@ -200,6 +200,7 @@ type ServerConfig struct {
 // RecommendConfig is the configuration of recommendation setup.
 type RecommendConfig struct {
 	CacheSize       int                     `mapstructure:"cache_size" validate:"gt=0"`
+	CategoryCap     int                     `mapstructure:"category_cap" validate:"gte=0"`
 	CacheExpire     time.Duration           `mapstructure:"cache_expire" validate:"gt=0"`
 	ContextSize     int                     `mapstructure:"context_size" validate:"gt=0"`
 	ActiveUserTTL   int                     `mapstructure:"active_user_ttl" validate:"gte=0"`
@@ -725,6 +726,7 @@ func setDefault() {
 	viper.SetDefault("server.cache_expire", defaultConfig.Server.CacheExpire)
 	// [recommend]
 	viper.SetDefault("recommend.cache_size", defaultConfig.Recommend.CacheSize)
+	viper.SetDefault("recommend.category_cap", defaultConfig.Recommend.CategoryCap)
 	viper.SetDefault("recommend.cache_expire", defaultConfig.Recommend.CacheExpire)
 	viper.SetDefault("recommend.context_size", defaultConfig.Recommend.ContextSize)
 	// [recommend.collaborative]
