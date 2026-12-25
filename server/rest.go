@@ -1115,29 +1115,31 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 		return
 	}
 
-	// pre-process feedback
-	dataFeedback := make([]data.Feedback, len(feedbacks))
-	for i := range dataFeedback {
-		var err error
-		dataFeedback[i], err = feedbacks[i].ToDataFeedback()
+	// Exclude all seen items, but only use positive feedback as context.
+	excludeSet := mapset.NewSet[string]()
+	positiveFeedback := make([]data.Feedback, 0, len(feedbacks))
+	source := s.Config.Recommend.DataSource
+	for _, event := range feedbacks {
+		feedback, err := event.ToDataFeedback()
 		if err != nil {
 			BadRequest(response, err)
 			return
 		}
-	}
-	data.SortFeedbacks(dataFeedback)
-	dataFeedback = dataFeedback[:min(len(dataFeedback), s.Config.Recommend.ContextSize)]
-
-	// item-based recommendation
-	var excludeSet = mapset.NewSet[string]()
-	var userFeedback []string
-	for _, feedback := range dataFeedback {
 		excludeSet.Add(feedback.ItemId)
-		if expression.MatchFeedbackTypeExpressions(s.Config.Recommend.DataSource.PositiveFeedbackTypes, feedback.FeedbackType, feedback.Value) {
-			userFeedback = append(userFeedback, feedback.ItemId)
+		if expression.MatchFeedbackTypeExpressions(source.NegativeFeedbackTypes, feedback.FeedbackType, feedback.Value) {
+			continue
+		}
+		if expression.MatchFeedbackTypeExpressions(source.PositiveFeedbackTypes, feedback.FeedbackType, feedback.Value) {
+			positiveFeedback = append(positiveFeedback, feedback)
 		}
 	}
+	data.SortFeedbacks(positiveFeedback)
+	positiveFeedback = positiveFeedback[:min(len(positiveFeedback), s.Config.Recommend.ContextSize)]
 
+	// item-based recommendation
+	userFeedback := lo.Map(positiveFeedback, func(feedback data.Feedback, _ int) string {
+		return feedback.ItemId
+	})
 	uniqueIDs := lo.Uniq(userFeedback)
 	results := make([][]cache.Score, len(uniqueIDs))
 	err = parallel.Parallel(ctx, len(uniqueIDs), min(runtime.NumCPU(), len(uniqueIDs)), func(_, i int) error {

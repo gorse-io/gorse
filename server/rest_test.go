@@ -2252,22 +2252,38 @@ func (suite *ServerTestSuite) TestSessionRecommend() {
 		Body(suite.marshal([]cache.Score{{Id: "9", Score: 33}})).
 		End()
 
-	// Select the latest feedback before filtering. Neither a missing vector
-	// nor a non-positive event should pull older feedback into the context.
+	// Only positive feedback consumes context, even when its vector is missing.
+	// Negative feedback takes precedence and only excludes the item.
 	suite.Config.Recommend.ContextSize = 4
-	missing := feedback[0]
-	missing.ItemId = "missing"
-	missing.Timestamp = missing.Timestamp.Add(time.Hour)
-	ignored := feedback[1]
-	ignored.FeedbackType = "skip"
+	suite.Config.Recommend.DataSource.NegativeFeedbackTypes = []expression.FeedbackTypeExpression{
+		expression.MustParseFeedbackTypeExpression("a<0")}
+	missing := data.Feedback{
+		FeedbackType: "a",
+		UserId:       "0",
+		ItemId:       "missing",
+		Timestamp:    time.Date(2010, 1, 1, 2, 1, 1, 1, time.UTC),
+	}
+	negative := data.Feedback{
+		FeedbackType: "a",
+		UserId:       "0",
+		ItemId:       "7",
+		Value:        -1,
+		Timestamp:    time.Date(2009, 1, 1, 1, 1, 1, 1, time.UTC),
+	}
+	skipped := data.Feedback{
+		FeedbackType: "skip",
+		UserId:       "0",
+		ItemId:       "8",
+		Timestamp:    time.Date(2006, 1, 1, 1, 1, 1, 1, time.UTC),
+	}
 	apitest.New().
 		Handler(suite.handler).
-		Post("/api/session/recommend/*").
+		Post("/api/session/recommend").
 		Header("X-API-Key", apiKey).
-		JSON([]data.Feedback{feedback[2], ignored, feedback[0], missing, feedback[0]}).
+		JSON([]data.Feedback{feedback[2], negative, feedback[0], missing, feedback[0], feedback[3], skipped}).
 		Expect(suite.T()).
 		Status(http.StatusOK).
-		Body(suite.marshal([]cache.Score{{Id: "9", Score: 2}})).
+		Body(suite.marshal([]cache.Score{{Id: "9", Score: 3}})).
 		End()
 	apitest.New().
 		Handler(suite.handler).
