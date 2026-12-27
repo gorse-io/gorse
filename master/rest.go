@@ -498,11 +498,7 @@ func (m *Master) getCategories(request *restful.Request, response *restful.Respo
 		server.InternalServerError(response, err)
 		return
 	}
-	categories := make([]string, len(categoryScores))
-	for i, score := range categoryScores {
-		categories[i] = score.Id
-	}
-	server.Ok(response, categories)
+	server.Ok(response, cache.ScoreIDs(categoryScores))
 }
 
 func (m *Master) getCluster(_ *restful.Request, response *restful.Response) {
@@ -922,33 +918,25 @@ func (m *Master) getRecommend(request *restful.Request, response *restful.Respon
 		server.InternalServerError(response, err)
 		return
 	}
-	results := lo.Map(scores, func(item cache.Score, index int) string {
-		return item.Id
-	})
 
 	// Get item details
-	items, err := m.DataClient.BatchGetItems(ctx, lo.Map(results, func(id string, _ int) string {
-		return id
-	}), data.GetOptions{})
+	items, err := m.DataClient.BatchGetItems(ctx, cache.ScoreIDs(scores), data.GetOptions{})
 	if err != nil {
 		server.InternalServerError(response, err)
 		return
 	}
-	itemsMap := make(map[string]data.Item, len(items))
-	for _, item := range items {
-		itemsMap[item.ItemId] = item
-	}
+	itemsMap := lo.KeyBy(items, func(item data.Item) string {
+		return item.ItemId
+	})
 
 	// Send result
-	details := make([]ScoredItem, 0, len(results))
-	for i := range results {
-		detail, exist := itemsMap[results[i]]
-		if exist {
-			details = append(details, ScoredItem{Item: detail, Score: scores[i].Score})
-		} else {
-			log.Logger().Warn("recommended item doesn't exist", zap.String("item_id", results[i]))
+	details := lo.FilterMap(scores, func(score cache.Score, _ int) (ScoredItem, bool) {
+		item, exists := itemsMap[score.Id]
+		if !exists {
+			log.Logger().Warn("recommended item doesn't exist", zap.String("item_id", score.Id))
 		}
-	}
+		return ScoredItem{Item: item, Score: score.Score}, exists
+	})
 	server.Ok(response, details)
 }
 
@@ -1029,24 +1017,24 @@ func (m *Master) getUserFeedback(request *restful.Request, response *restful.Res
 		server.InternalServerError(response, err)
 		return
 	}
-	itemsMap := make(map[string]data.Item, len(items))
-	for _, item := range items {
-		itemsMap[item.ItemId] = item
-	}
+	itemsMap := lo.KeyBy(items, func(item data.Item) string {
+		return item.ItemId
+	})
 
-	details := make([]DetailedFeedback, len(feedback))
-	for i := range feedback {
-		details[i].FeedbackType = feedback[i].FeedbackType
-		details[i].UserId = feedback[i].UserId
-		details[i].Value = feedback[i].Value
-		details[i].Timestamp = feedback[i].Timestamp
-		details[i].Comment = feedback[i].Comment
-		var exist bool
-		details[i].Item, exist = itemsMap[feedback[i].ItemId]
-		if !exist {
-			details[i].Item = data.Item{ItemId: feedback[i].ItemId, Comment: "** This item doesn't exist in Gorse **"}
+	details := lo.Map(feedback, func(f data.Feedback, _ int) DetailedFeedback {
+		item, exists := itemsMap[f.ItemId]
+		if !exists {
+			item = data.Item{ItemId: f.ItemId, Comment: "** This item doesn't exist in Gorse **"}
 		}
-	}
+		return DetailedFeedback{
+			FeedbackType: f.FeedbackType,
+			UserId:       f.UserId,
+			Item:         item,
+			Value:        f.Value,
+			Timestamp:    f.Timestamp,
+			Comment:      f.Comment,
+		}
+	})
 	server.Ok(response, details)
 }
 
@@ -1112,10 +1100,9 @@ func (m *Master) getLatest(request *restful.Request, response *restful.Response)
 	if n < len(items) {
 		items = items[:n]
 	}
-	scores := make([]ScoredItem, len(items))
-	for i := range items {
-		scores[i] = ScoredItem{Item: items[i], Score: float64(items[i].Timestamp.Unix())}
-	}
+	scores := lo.Map(items, func(item data.Item, _ int) ScoredItem {
+		return ScoredItem{Item: item, Score: float64(item.Timestamp.Unix())}
+	})
 	m.SetLastModified(request, response, time.Now().String())
 	server.Ok(response, scores)
 }
@@ -1311,7 +1298,7 @@ func (m *Master) getRankerPrompt(request *restful.Request, response *restful.Res
 	if len(feedbacks) > 10 {
 		feedbacks = feedbacks[:10]
 	}
-	itemsById := map[string]data.Item{}
+	var itemsById map[string]data.Item
 	if len(feedbacks) > 0 {
 		feedbackItemIds := lo.Map(feedbacks, func(fb data.Feedback, _ int) string {
 			return fb.ItemId
@@ -1321,20 +1308,17 @@ func (m *Master) getRankerPrompt(request *restful.Request, response *restful.Res
 			server.InternalServerError(response, err)
 			return
 		}
-		itemsById = make(map[string]data.Item, len(feedbackItems))
-		for _, item := range feedbackItems {
-			itemsById[item.ItemId] = item
-		}
+		itemsById = lo.KeyBy(feedbackItems, func(item data.Item) string {
+			return item.ItemId
+		})
 	}
-	feedbackItems := make([]*logics.FeedbackItem, 0, len(feedbacks))
-	for _, fb := range feedbacks {
-		if item, exist := itemsById[fb.ItemId]; exist {
-			feedbackItems = append(feedbackItems, &logics.FeedbackItem{
-				FeedbackType: fb.FeedbackType,
-				Item:         item,
-			})
+	feedbackItems := lo.FilterMap(feedbacks, func(fb data.Feedback, _ int) (*logics.FeedbackItem, bool) {
+		item, exists := itemsById[fb.ItemId]
+		if !exists {
+			return nil, false
 		}
-	}
+		return &logics.FeedbackItem{FeedbackType: fb.FeedbackType, Item: item}, true
+	})
 
 	var latestAfter *time.Time
 	if m.Config.Recommend.DataSource.ItemTTL > 0 {

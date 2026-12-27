@@ -206,11 +206,11 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	s.NoError(s.updateItemToItem(s.T().Context(), dataSet))
 	similar, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"7", "5", "3"}, cache.ScoreIDs(similar))
 	// similar items in category (common users)
 	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", []string{"*"}, s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"7", "5", "1"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"7", "5", "1"}, cache.ScoreIDs(similar))
 
 	// similar items (common labels)
 	err = s.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyItemTime, "8"), time.Now()))
@@ -219,11 +219,11 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	s.NoError(s.updateItemToItem(s.T().Context(), dataSet))
 	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"0", "2", "4"}, cache.ScoreIDs(similar))
 	// similar items in category (common labels)
 	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", []string{"*"}, s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"0", "2", "6"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"0", "2", "6"}, cache.ScoreIDs(similar))
 
 	// similar items (auto)
 	err = s.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyItemTime, "8"), time.Now()))
@@ -234,10 +234,10 @@ func (s *MasterTestSuite) TestFindItemToItem() {
 	s.NoError(s.updateItemToItem(s.T().Context(), dataSet))
 	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "8", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"0", "2", "4"}, cache.ScoreIDs(similar))
 	similar, err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.ItemToItem[0], "9", nil, s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"7", "5", "3"}, cache.ScoreIDs(similar))
 }
 
 type vectorsRecorder struct {
@@ -521,7 +521,7 @@ func (s *MasterTestSuite) TestUserToUser() {
 	s.Empty(stale)
 	similar, err := logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "9", s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"7", "5", "3"}, cache.ScoreIDs(similar))
 
 	// similar items (common labels)
 	err = s.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyUserTime, "8"), time.Now()))
@@ -530,7 +530,7 @@ func (s *MasterTestSuite) TestUserToUser() {
 	s.NoError(s.updateUserToUser(s.T().Context(), dataSet))
 	similar, err = logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "8", s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"0", "2", "4"}, cache.ScoreIDs(similar))
 
 	// similar items (auto)
 	err = s.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyUserTime, "8"), time.Now()))
@@ -541,10 +541,10 @@ func (s *MasterTestSuite) TestUserToUser() {
 	s.NoError(s.updateUserToUser(s.T().Context(), dataSet))
 	similar, err = logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "8", s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"0", "2", "4"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"0", "2", "4"}, cache.ScoreIDs(similar))
 	similar, err = logics.QueryUserToUser(ctx, s.DataClient, s.VectorClient, s.Config.Recommend.UserToUser[0], "9", s.Config.Recommend.CacheSize)
 	s.NoError(err)
-	s.Equal([]string{"7", "5", "3"}, cache.ConvertDocumentsToValues(similar))
+	s.Equal([]string{"7", "5", "3"}, cache.ScoreIDs(similar))
 }
 
 func (s *MasterTestSuite) TestLoadEvent() {
@@ -737,11 +737,7 @@ func (s *MasterTestSuite) TestLoadDataFromDatabase() {
 	// check categories
 	categoryScores, err := s.CacheClient.SearchScores(ctx, cache.ItemCategories, "", nil, 0, -1)
 	s.NoError(err)
-	categories := make([]string, len(categoryScores))
-	for i, score := range categoryScores {
-		categories[i] = score.Id
-	}
-	s.Equal([]string{"0", "1", "2"}, categories)
+	s.Equal([]string{"0", "1", "2"}, cache.ScoreIDs(categoryScores))
 }
 
 func (s *MasterTestSuite) TestNegativeFeedbackPriority() {
@@ -948,7 +944,7 @@ func (s *MasterTestSuite) TestGarbageCollection() {
 	// check non-personalized cache
 	np, err := s.CacheClient.SearchScores(ctx, cache.NonPersonalized, "custom", nil, 0, 100)
 	s.NoError(err)
-	s.Equal([]string{"2", "1"}, cache.ConvertDocumentsToValues(np))
+	s.Equal([]string{"2", "1"}, cache.ScoreIDs(np))
 	np, err = s.CacheClient.SearchScores(ctx, cache.NonPersonalized, "unknown", nil, 0, 100)
 	s.NoError(err)
 	s.Empty(np)
@@ -956,7 +952,7 @@ func (s *MasterTestSuite) TestGarbageCollection() {
 	// check collaborative filtering cache
 	cf, err := s.CacheClient.SearchScores(ctx, cache.CollaborativeFiltering, "1", nil, 0, 100)
 	s.NoError(err)
-	s.Equal([]string{"2", "1"}, cache.ConvertDocumentsToValues(cf))
+	s.Equal([]string{"2", "1"}, cache.ScoreIDs(cf))
 	cf, err = s.CacheClient.SearchScores(ctx, cache.CollaborativeFiltering, "3", nil, 0, 100)
 	s.NoError(err)
 	s.Empty(cf)

@@ -56,16 +56,7 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		elements := make(map[any]struct{}, len(j1))
-		for _, e := range j1 {
-			elements[e] = struct{}{}
-		}
-		for _, e := range j2 {
-			if _, ok := elements[e]; !ok {
-				return false, nil
-			}
-		}
-		return true, nil
+		return lo.Every(j1, j2), nil
 	})
 }
 

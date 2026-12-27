@@ -25,6 +25,7 @@ import (
 	"github.com/araddon/dateparse"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 )
 
 const (
@@ -217,12 +218,11 @@ func SortDocuments(documents []Score) {
 	})
 }
 
-func ConvertDocumentsToValues(documents []Score) []string {
-	values := make([]string, len(documents))
-	for i := range values {
-		values[i] = documents[i].Id
-	}
-	return values
+// ScoreIDs returns the IDs in the same order as the scores.
+func ScoreIDs(scores []Score) []string {
+	return lo.Map(scores, func(score Score, _ int) string {
+		return score.Id
+	})
 }
 
 type ScoreCondition struct {

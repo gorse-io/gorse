@@ -116,7 +116,7 @@ func (suite *RecommenderTestSuite) TestReadBloomFilter() {
 	suite.ElementsMatch([]string{"backfill", "recent"}, r.ExcludeSet().ToSlice())
 	scores, err := r.Recommend(ctx, 2)
 	suite.Require().NoError(err)
-	suite.Equal([]string{"first", "future"}, cache.ConvertDocumentsToValues(scores))
+	suite.Equal([]string{"first", "future"}, cache.ScoreIDs(scores))
 
 	r, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, false, user, nil)
 	suite.Require().NoError(err)
@@ -187,7 +187,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	scores, digest, err := recommender.recommendItemToItem("embedding")(ctx)
 	suite.NoError(err)
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
-	suite.Equal([]string{"near", "far"}, cache.ConvertDocumentsToValues(scores))
+	suite.Equal([]string{"near", "far"}, cache.ScoreIDs(scores))
 
 	collection := vectors.ItemToItemCollection("tags-vector")
 	suite.NoError(suite.vectorClient.AddCollection(ctx, collection, 0, vectors.Dot, vectors.VectorConfig{}))

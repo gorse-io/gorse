@@ -174,12 +174,9 @@ func (f *FeedbackTypeExpression) Match(feedbackType string, value float64) bool 
 }
 
 func MatchFeedbackTypeExpressions(exprs []FeedbackTypeExpression, feedbackType string, value float64) bool {
-	for _, expr := range exprs {
-		if expr.Match(feedbackType, value) {
-			return true
-		}
-	}
-	return false
+	return lo.ContainsBy(exprs, func(expr FeedbackTypeExpression) bool {
+		return expr.Match(feedbackType, value)
+	})
 }
 
 func MustParseFeedbackTypeExpression(s string) FeedbackTypeExpression {

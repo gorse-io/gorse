@@ -224,16 +224,13 @@ func (r *Recommender) recommendLatest(ctx context.Context) ([]cache.Score, strin
 	if err != nil {
 		return nil, "", errors.WithStack(err)
 	}
-	scores := make([]cache.Score, 0, len(items))
-	for _, item := range items {
-		if !r.IsExcluded(item.ItemId) {
-			scores = append(scores, cache.Score{
-				Id:         item.ItemId,
-				Score:      float64(item.Timestamp.Unix()),
-				Categories: item.Categories,
-			})
-		}
-	}
+	scores := lo.FilterMap(items, func(item data.Item, _ int) (cache.Score, bool) {
+		return cache.Score{
+			Id:         item.ItemId,
+			Score:      float64(item.Timestamp.Unix()),
+			Categories: item.Categories,
+		}, !r.IsExcluded(item.ItemId)
+	})
 	return scores, "latest", nil
 }
 
@@ -375,7 +372,6 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 		}
 		elems := filter.PopAll()
 		// filter by categories
-		results := make([]cache.Score, 0, len(elems))
 		ids := lo.Map(elems, func(elem heap.Elem[string, float64], _ int) string {
 			return elem.Value
 		})
@@ -390,32 +386,26 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 		if err != nil {
 			return nil, "", errors.WithStack(err)
 		}
-		itemsMap := make(map[string]data.Item)
-		for _, item := range items {
-			itemsMap[item.ItemId] = item
-		}
-		for _, elem := range elems {
-			if item, ok := itemsMap[elem.Value]; ok && lo.Every(item.Categories, r.categories) {
-				results = append(results, cache.Score{
-					Id:         item.ItemId,
-					Score:      elem.Weight,
-					Categories: item.Categories,
-				})
-			}
-		}
+		itemsMap := lo.KeyBy(items, func(item data.Item) string {
+			return item.ItemId
+		})
+		results := lo.FilterMap(elems, func(elem heap.Elem[string, float64], _ int) (cache.Score, bool) {
+			item, ok := itemsMap[elem.Value]
+			return cache.Score{
+				Id:         item.ItemId,
+				Score:      elem.Weight,
+				Categories: item.Categories,
+			}, ok && lo.Every(item.Categories, r.categories)
+		})
 		return results, userToUserConfig.Hash(&r.config), nil
 	}
 }
 
 func (r *Recommender) recommendExternal(name string) RecommenderFunc {
 	return func(ctx context.Context) ([]cache.Score, string, error) {
-		var externalConfig config.ExternalConfig
-		for _, extConfig := range r.config.External {
-			if extConfig.Name == name {
-				externalConfig = extConfig
-				break
-			}
-		}
+		externalConfig, _ := lo.Find(r.config.External, func(cfg config.ExternalConfig) bool {
+			return cfg.Name == name
+		})
 
 		if len(r.categories) > 0 {
 			// external recommenders do not support categories
@@ -431,14 +421,9 @@ func (r *Recommender) recommendExternal(name string) RecommenderFunc {
 		if err != nil {
 			return nil, "", errors.WithStack(err)
 		}
-		scores := make([]cache.Score, 0, len(items))
-		for _, itemId := range items {
-			if !r.IsExcluded(itemId) {
-				scores = append(scores, cache.Score{
-					Id: itemId,
-				})
-			}
-		}
+		scores := lo.FilterMap(items, func(itemId string, _ int) (cache.Score, bool) {
+			return cache.Score{Id: itemId}, !r.IsExcluded(itemId)
+		})
 		return scores, externalConfig.Hash(), nil
 	}
 }

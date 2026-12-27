@@ -2415,7 +2415,7 @@ func (suite *ServerTestSuite) TestVisibility() {
 		JSON(items).
 		Expect(suite.T()).
 		Status(http.StatusOK).
-		Body(suite.marshal(cache.ConvertDocumentsToValues(documents[:2]))).
+		Body(suite.marshal(cache.ScoreIDs(documents[:2]))).
 		End()
 
 	// insert item
@@ -2472,7 +2472,7 @@ func (suite *ServerTestSuite) TestVisibility() {
 		JSON(items).
 		Expect(suite.T()).
 		Status(http.StatusOK).
-		Body(suite.marshal(cache.ConvertDocumentsToValues(documents))).
+		Body(suite.marshal(cache.ScoreIDs(documents))).
 		End()
 
 	// delete category
@@ -2529,7 +2529,7 @@ func (suite *ServerTestSuite) TestVisibility() {
 		JSON(items).
 		Expect(suite.T()).
 		Status(http.StatusOK).
-		Body(suite.marshal(cache.ConvertDocumentsToValues(documents[:2]))).
+		Body(suite.marshal(cache.ScoreIDs(documents[:2]))).
 		End()
 
 	// delete category
@@ -2586,7 +2586,7 @@ func (suite *ServerTestSuite) TestVisibility() {
 		JSON(items).
 		Expect(suite.T()).
 		Status(http.StatusOK).
-		Body(suite.marshal(cache.ConvertDocumentsToValues(documents))).
+		Body(suite.marshal(cache.ScoreIDs(documents))).
 		End()
 }
 

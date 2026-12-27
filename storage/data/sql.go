@@ -620,11 +620,9 @@ func sqliteSearchColumn(column, qualifier string) (string, bool) {
 }
 
 func sqliteAnyTokenSearchQuery(query string) string {
-	terms := strings.Fields(query)
-	quotedTerms := make([]string, len(terms))
-	for i, term := range terms {
-		quotedTerms[i] = `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
-	}
+	quotedTerms := lo.Map(strings.Fields(query), func(term string, _ int) string {
+		return `"` + strings.ReplaceAll(term, `"`, `""`) + `"`
+	})
 	return strings.Join(quotedTerms, " OR ")
 }
 

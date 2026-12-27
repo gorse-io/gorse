@@ -390,12 +390,10 @@ func (l *Labels) processLabels(labels any, parent string) any {
 }
 
 func isSliceOf[T any](v []any) bool {
-	for _, e := range v {
-		if _, ok := e.(T); !ok {
-			return false
-		}
-	}
-	return true
+	return lo.EveryBy(v, func(e any) bool {
+		_, ok := e.(T)
+		return ok
+	})
 }
 
 func LoadDataFromBuiltIn(dataSetName string) (*Dataset, *Dataset, error) {

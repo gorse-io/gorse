@@ -711,13 +711,9 @@ func (s *RestServer) SearchDocuments(collection, subset string, categories []str
 
 	// Remove read items
 	if userId != "" {
-		prunedItems := make([]cache.Score, 0, len(items))
-		for _, item := range items {
-			if !readItems.Contains(item.Id) {
-				prunedItems = append(prunedItems, item)
-			}
-		}
-		items = prunedItems
+		items = lo.Filter(items, func(item cache.Score, _ int) bool {
+			return !readItems.Contains(item.Id)
+		})
 	}
 
 	// Send result
@@ -786,13 +782,9 @@ func (s *RestServer) getLatest(request *restful.Request, response *restful.Respo
 	}
 
 	if readItems.Cardinality() > 0 {
-		filtered := make([]data.Item, 0, len(items))
-		for _, item := range items {
-			if !readItems.Contains(item.ItemId) {
-				filtered = append(filtered, item)
-			}
-		}
-		items = filtered
+		items = lo.Filter(items, func(item data.Item, _ int) bool {
+			return !readItems.Contains(item.ItemId)
+		})
 	}
 
 	items = items[min(offset, len(items)):]
@@ -834,7 +826,7 @@ func FilterVisibleItemsByCategories(ctx context.Context, dataClient data.Databas
 	opts := data.GetOptions{SkipHidden: true, ReturnId: true, Categories: categories}
 	// Bound SQL parameter counts for large candidate sets.
 	for chunk := range slices.Chunk(scores, 500) {
-		items, err := dataClient.BatchGetItems(ctx, cache.ConvertDocumentsToValues(chunk), opts)
+		items, err := dataClient.BatchGetItems(ctx, cache.ScoreIDs(chunk), opts)
 		if err != nil {
 			return nil, err
 		}
@@ -1053,9 +1045,7 @@ func (s *RestServer) getRecommend(request *restful.Request, response *restful.Re
 	} else {
 		scores = []cache.Score{}
 	}
-	results := lo.Map(scores, func(item cache.Score, index int) string {
-		return item.Id
-	})
+	results := cache.ScoreIDs(scores)
 	// write back
 	if writeBackFeedback != "" {
 		startTime := time.Now()
@@ -1151,10 +1141,9 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 		BadRequest(response, err)
 		return
 	}
-	neighbors := make(map[string][]cache.Score, len(uniqueIDs))
-	for i, id := range uniqueIDs {
-		neighbors[id] = results[i]
-	}
+	neighbors := lo.SliceToMapI(uniqueIDs, func(id string, i int) (string, []cache.Score) {
+		return id, results[i]
+	})
 
 	// Count repeated feedback separately even though each item was queried once.
 	candidates := make(map[string]float64)
@@ -1438,10 +1427,9 @@ func (s *RestServer) insertUsers(request *restful.Request, response *restful.Res
 		return
 	}
 	// insert modify timestamp
-	values := make([]cache.Value, len(temp))
-	for i, user := range temp {
-		values[i] = cache.Time(cache.Key(cache.LastModifyUserTime, user.UserId), time.Now())
-	}
+	values := lo.Map(temp, func(user data.User, _ int) cache.Value {
+		return cache.Time(cache.Key(cache.LastModifyUserTime, user.UserId), time.Now())
+	})
 	if err := s.CacheClient.Set(ctx, values...); err != nil {
 		InternalServerError(response, err)
 		return
@@ -1546,20 +1534,13 @@ func (s *RestServer) batchInsertItems(ctx context.Context, response *restful.Res
 	)
 	// load existed items
 	start := time.Now()
-	existedItems, err := s.DataClient.BatchGetItems(ctx, lo.Map(temp, func(t Item, i int) string {
-		return t.ItemId
-	}), data.GetOptions{})
+	itemIDs := lo.Map(temp, func(item Item, _ int) string { return item.ItemId })
+	_, err := s.DataClient.BatchGetItems(ctx, itemIDs, data.GetOptions{})
 	if err != nil {
 		InternalServerError(response, err)
 		return
 	}
-	existedItemsSet := make(map[string]data.Item)
-	for _, item := range existedItems {
-		existedItemsSet[item.ItemId] = item
-	}
-	if err = s.checkItemCountLimit(ctx, lo.Map(temp, func(item Item, index int) string {
-		return item.ItemId
-	})); err != nil {
+	if err = s.checkItemCountLimit(ctx, itemIDs); err != nil {
 		TooManyRequests(response, err)
 		return
 	}
@@ -1611,10 +1592,9 @@ func (s *RestServer) batchInsertItems(ctx context.Context, response *restful.Res
 
 	// insert modify timestamp
 	start = time.Now()
-	values := make([]cache.Value, len(items))
-	for i, item := range items {
-		values[i] = cache.Time(cache.Key(cache.LastModifyItemTime, item.ItemId), time.Now())
-	}
+	values := lo.Map(items, func(item data.Item, _ int) cache.Value {
+		return cache.Time(cache.Key(cache.LastModifyItemTime, item.ItemId), time.Now())
+	})
 	if err = s.CacheClient.Set(ctx, values...); err != nil {
 		InternalServerError(response, err)
 		return
@@ -1820,13 +1800,13 @@ func (s *RestServer) searchEmbedding(ctx context.Context, response *restful.Resp
 		InternalServerError(response, err)
 		return
 	}
-	byID := lo.KeyBy(items, func(item data.Item) string { return item.ItemId })
-	ordered := make([]data.Item, 0, len(results))
-	for _, result := range results {
-		if item, exists := byID[result.Id]; exists && !item.IsHidden {
-			ordered = append(ordered, item)
-		}
-	}
+	byID := lo.KeyBy(items, func(item data.Item) string {
+		return item.ItemId
+	})
+	ordered := lo.FilterMap(results, func(result vectors.ScoredVector, _ int) (data.Item, bool) {
+		item, exists := byID[result.Id]
+		return item, exists && !item.IsHidden
+	})
 	Ok(response, ItemIterator{Items: ordered})
 }
 
@@ -1933,15 +1913,9 @@ func (s *RestServer) deleteItemCategory(request *restful.Request, response *rest
 		InternalServerError(response, err)
 		return
 	}
-	categories := make([]string, 0, len(item.Categories))
-	for _, cat := range item.Categories {
-		if cat != category {
-			categories = append(categories, cat)
-		}
-	}
-	item.Categories = categories
+	item.Categories = lo.Without(item.Categories, category)
 	// delete category from cache
-	if err = s.CacheClient.UpdateScores(ctx, cache.ItemCache, nil, itemId, cache.ScorePatch{Categories: withWildCard(categories)}); err != nil {
+	if err = s.CacheClient.UpdateScores(ctx, cache.ItemCache, nil, itemId, cache.ScorePatch{Categories: withWildCard(item.Categories)}); err != nil {
 		InternalServerError(response, err)
 		return
 	}
