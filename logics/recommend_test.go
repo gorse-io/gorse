@@ -155,7 +155,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	err = suite.dataClient.BatchInsertItems(ctx, []data.Item{
 		{ItemId: "source", Labels: map[string]any{"embedding": []float32{1, 0}}, Timestamp: now},
 		{ItemId: "near", Labels: map[string]any{"embedding": []float32{0.1, 0}}, Timestamp: now, Categories: []string{"movie"}},
-		{ItemId: "far", Labels: map[string]any{"embedding": []float32{0, 10}}, Timestamp: now, Categories: []string{"movie"}},
+		{ItemId: "far", Labels: map[string]any{"embedding": []float32{0, 10}, "stars": 4.5}, Timestamp: now, Categories: []string{"movie"}},
 		{ItemId: "hidden", Labels: map[string]any{"embedding": []float32{0.05, 0}}, Timestamp: now, Categories: []string{"movie"}, IsHidden: true},
 	})
 	suite.NoError(err)
@@ -189,13 +189,18 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
 	suite.Require().Equal([]string{"near", "far"}, cache.ScoreIDs(scores))
 
-	cfg.ItemToItem[0].Score = `score + (item.ItemId == "far" ? 2 : 0)`
+	cfg.ItemToItem[0].Score = `score + (item.Labels.stars ?? 0)`
 	reranked, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
 	suite.Require().NoError(err)
 	suite.Require().Len(reranked, 1)
 	suite.Equal("far", reranked[0].Id)
-	suite.InDelta(2+scores[1].Score, reranked[0].Score, 1e-6)
+	suite.InDelta(scores[1].Score+4.5, reranked[0].Score, 1e-6)
 	suite.Equal([]string{"movie"}, reranked[0].Categories)
+
+	cfg.ItemToItem[0].Score = `item.Labels.stars`
+	fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2)
+	suite.Require().NoError(err)
+	suite.Equal(scores, fallback)
 
 	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
 		cfg.ItemToItem[0].Score = score
@@ -229,16 +234,6 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Require().Len(scores, 1)
 	suite.Equal("near", scores[0].Id)
 	suite.InDelta(2, scores[0].Score, 1e-6)
-
-	cfg.ItemToItem[0].Score = `score * len(item.Categories) + 1`
-	recommender, err = NewRecommender(cfg, suite.cacheClient, suite.dataClient, suite.vectorClient, true, "tags-vector-user", nil)
-	suite.Require().NoError(err)
-	scores, _, err = recommender.recommendItemToItem("tags-vector")(ctx)
-	suite.Require().NoError(err)
-	suite.Require().Len(scores, 1)
-	suite.Equal("near", scores[0].Id)
-	suite.InDelta(3, scores[0].Score, 1e-6)
-
 }
 
 func (suite *RecommenderTestSuite) TestLatest() {

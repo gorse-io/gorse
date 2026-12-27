@@ -32,6 +32,7 @@ import (
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"go.uber.org/zap"
 )
 
@@ -102,34 +103,30 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 	if itemToItemConfig.Score == "" || len(scores) == 0 {
 		return scores, nil
 	}
-	scores, err = rerankItemToItem(ctx, dataClient, itemToItemConfig, scores)
+	scores, err = RerankItemToItem(ctx, dataClient, itemToItemConfig, scores)
 	if err != nil {
 		return nil, err
 	}
 	return scores[:min(n, len(scores))], nil
 }
 
-func rerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
+func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
 	program, err := expr.Compile(cfg.Score, expr.Env(map[string]any{
 		"score": float64(0),
 		"item":  data.Item{},
-	}), expr.AsFloat64(), expr.WarnOnAny())
+	}), expr.AsFloat64())
 	if err != nil {
 		return nil, errors.Wrap(err, "compile item-to-item score")
 	}
-	ids := make([]string, len(scores))
-	for i, score := range scores {
-		ids[i] = score.Id
-	}
+	ids := cache.ScoreIDs(scores)
 	items, err := dataClient.BatchGetItems(ctx, ids, data.GetOptions{})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	byID := make(map[string]data.Item, len(items))
-	for _, item := range items {
-		byID[item.ItemId] = item
-	}
-	reranked := scores[:0]
+	byID := lo.KeyBy(items, func(item data.Item) string {
+		return item.ItemId
+	})
+	reranked := make([]cache.Score, 0, len(scores))
 	for _, score := range scores {
 		item, ok := byID[score.Id]
 		if !ok {
@@ -137,7 +134,8 @@ func rerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 		}
 		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
 		if err != nil {
-			return nil, errors.Wrapf(err, "evaluate item-to-item score for %s", score.Id)
+			log.Logger().Error("failed to evaluate item-to-item score", zap.String("item_id", score.Id), zap.Error(err))
+			return scores, nil
 		}
 		score.Score = value.(float64)
 		reranked = append(reranked, score)
