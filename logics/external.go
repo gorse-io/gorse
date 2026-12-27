@@ -27,8 +27,6 @@ import (
 	"modernc.org/quickjs"
 )
 
-// fetchTimeout bounds a single fetch() call, so that a script cannot hold a
-// worker or the dashboard preview open on an unresponsive host.
 const fetchTimeout = 30 * time.Second
 
 type External struct {

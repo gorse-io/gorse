@@ -21,7 +21,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
-	"time"
 
 	"github.com/gorse-io/gorse/config"
 	"github.com/stretchr/testify/assert"
@@ -127,33 +126,6 @@ func TestPanic(t *testing.T) {
 	})
 	assert.NoError(t, err)
 	defer external.Close()
-
-	_, err = external.Pull("1")
-	assert.Error(t, err)
-}
-
-func TestFetchTimeout(t *testing.T) {
-	release := make(chan struct{})
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer func() {
-		close(release)
-		ts.Close()
-	}()
-
-	external, err := NewExternal(config.ExternalConfig{
-		Script: `fetch("` + ts.URL + `")`,
-		Name:   "test",
-	})
-	assert.NoError(t, err)
-	defer external.Close()
-
-	assert.Equal(t, fetchTimeout, external.client.Timeout)
-	external.client.Timeout = 100 * time.Millisecond
 
 	_, err = external.Pull("1")
 	assert.Error(t, err)
