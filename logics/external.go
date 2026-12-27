@@ -19,12 +19,15 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gorse-io/gorse/config"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"modernc.org/quickjs"
 )
+
+const fetchTimeout = 30 * time.Second
 
 type External struct {
 	vm     *quickjs.VM
@@ -42,7 +45,7 @@ func NewExternal(cfg config.ExternalConfig) (*External, error) {
 	// Register fetch function
 	external := &External{
 		vm:     vm,
-		client: &http.Client{},
+		client: &http.Client{Timeout: fetchTimeout},
 		script: cfg.Script,
 		name:   cfg.Name,
 	}
@@ -129,6 +132,7 @@ func (e *External) fetch(args ...quickjs.Value) quickjs.Value {
 	if err != nil {
 		panic(err)
 	}
+	defer resp.Body.Close()
 	return e.newResponse(resp)
 }
 
