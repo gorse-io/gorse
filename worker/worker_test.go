@@ -850,9 +850,7 @@ func (suite *WorkerTestSuite) TestRankByClickTroughRate() {
 	result, err := suite.rankByClickTroughRate(ctx, new(mockFactorizationMachine), &data.User{UserId: "1"},
 		[]cache.Score{{Id: "1"}, {Id: "2"}, {Id: "3"}, {Id: "4"}, {Id: "5"}}, itemCache, time.Now())
 	suite.NoError(err)
-	suite.Equal([]string{"5", "4", "3", "2", "1"}, lo.Map(result, func(d cache.Score, _ int) string {
-		return d.Id
-	}))
+	suite.Equal([]string{"5", "4", "3", "2", "1"}, cache.ScoreIDs(result))
 	suite.IsDecreasing(lo.Map(result, func(d cache.Score, _ int) float64 {
 		return d.Score
 	}))
@@ -891,9 +889,7 @@ func (suite *WorkerTestSuite) TestRankByReranker() {
 		{FeedbackType: "like", UserId: "u1", ItemId: "5"},
 	}, []cache.Score{{Id: "1"}, {Id: "2"}, {Id: "3"}}, itemCache, recommendTime)
 	suite.NoError(err)
-	suite.Equal([]string{"1", "2", "3"}, lo.Map(result, func(d cache.Score, _ int) string {
-		return d.Id
-	}))
+	suite.Equal([]string{"1", "2", "3"}, cache.ScoreIDs(result))
 	suite.Equal([]float64{1, 0.5, float64(1) / 3}, lo.Map(result, func(d cache.Score, _ int) float64 {
 		return d.Score
 	}))

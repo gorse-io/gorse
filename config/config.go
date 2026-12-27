@@ -946,12 +946,10 @@ func (config *Config) Validate() error {
 			storage.PostgreSQLPrefix,
 			storage.SQLitePrefix,
 		}
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(fl.Field().String(), prefix) {
-				return true
-			}
-		}
-		return false
+		url := fl.Field().String()
+		return lo.ContainsBy(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(url, prefix)
+		})
 	}); err != nil {
 		return errors.WithStack(err)
 	}
@@ -968,12 +966,10 @@ func (config *Config) Validate() error {
 			storage.PostgreSQLPrefix,
 			storage.SQLitePrefix,
 		}
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(fl.Field().String(), prefix) {
-				return true
-			}
-		}
-		return false
+		url := fl.Field().String()
+		return lo.ContainsBy(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(url, prefix)
+		})
 	}); err != nil {
 		return errors.WithStack(err)
 	}
@@ -985,12 +981,10 @@ func (config *Config) Validate() error {
 			storage.WeaviatesPrefix,
 			storage.MilvusPrefix,
 		}
-		for _, prefix := range prefixes {
-			if strings.HasPrefix(fl.Field().String(), prefix) {
-				return true
-			}
-		}
-		return false
+		url := fl.Field().String()
+		return lo.ContainsBy(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(url, prefix)
+		})
 	}); err != nil {
 		return errors.WithStack(err)
 	}

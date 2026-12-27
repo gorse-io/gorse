@@ -52,22 +52,18 @@ func compressLabelsEmbeddings(pool *strutil.GoPool, labels any) any {
 	}
 	switch typed := labels.(type) {
 	case map[string]any:
-		result := make(map[string]any, len(typed))
-		for k, v := range typed {
-			result[pool.Align(k)] = compressLabelsEmbeddings(pool, v)
-		}
-		return result
+		return lo.MapEntries(typed, func(k string, v any) (string, any) {
+			return pool.Align(k), compressLabelsEmbeddings(pool, v)
+		})
 	case []any:
 		// Try to compress as embedding vector
 		if values, ok := floats.FromAny(typed); ok {
 			return values
 		}
 		// Otherwise recursively process each element
-		result := make([]any, len(typed))
-		for i, v := range typed {
-			result[i] = compressLabelsEmbeddings(pool, v)
-		}
-		return result
+		return lo.Map(typed, func(v any, _ int) any {
+			return compressLabelsEmbeddings(pool, v)
+		})
 	case []float32:
 		return floats.FromFloat32(typed)
 	case []float64:
@@ -237,9 +233,7 @@ func (p *Pipeline) Recommend(ctx context.Context, users []data.User, progress fu
 
 		candidates := make([]cache.Score, 0, len(scores))
 		candidateSet := mapset.NewSet[string]()
-		items, err := itemCache.GetMap(ctx, lo.Map(scores, func(score cache.Score, _ int) string {
-			return score.Id
-		}))
+		items, err := itemCache.GetMap(ctx, cache.ScoreIDs(scores))
 		if err != nil {
 			log.Logger().Error("failed to download items", zap.String("user_id", userId), zap.Error(err))
 			return
@@ -459,17 +453,14 @@ func (p *Pipeline) updateCollaborativeRecommend(
 	if err != nil {
 		return errors.WithStack(err)
 	}
-	recommend := make([]cache.Score, 0, len(scoredVectors))
-	for _, vector := range scoredVectors {
-		if !excludeSet.Contains(vector.Id) {
-			recommend = append(recommend, cache.Score{
-				Id:         vector.Id,
-				Score:      float64(vector.Score),
-				Categories: vector.Categories,
-				Timestamp:  localStartTime,
-			})
-		}
-	}
+	recommend := lo.FilterMap(scoredVectors, func(vector vectors.ScoredVector, _ int) (cache.Score, bool) {
+		return cache.Score{
+			Id:         vector.Id,
+			Score:      float64(vector.Score),
+			Categories: vector.Categories,
+			Timestamp:  localStartTime,
+		}, !excludeSet.Contains(vector.Id)
+	})
 	if err := p.CacheClient.AddScores(ctx, cache.CollaborativeFiltering, userID, recommend); err != nil {
 		log.Logger().Error("failed to cache collaborative filtering recommendation result", zap.String("user_id", userID), zap.Error(err))
 		return errors.WithStack(err)
@@ -498,9 +489,7 @@ func (p *Pipeline) rankByClickTroughRate(
 	recommendTime time.Time,
 ) ([]cache.Score, error) {
 	// download items
-	items, err := itemCache.GetSlice(ctx, lo.Map(candidates, func(score cache.Score, _ int) string {
-		return score.Id
-	}))
+	items, err := itemCache.GetSlice(ctx, cache.ScoreIDs(candidates))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -578,9 +567,7 @@ func (p *Pipeline) rankByAPI(
 	recommendTime time.Time,
 ) ([]cache.Score, error) {
 	// download items
-	items, err := itemCache.GetSlice(ctx, lo.Map(candidates, func(score cache.Score, _ int) string {
-		return score.Id
-	}))
+	items, err := itemCache.GetSlice(ctx, cache.ScoreIDs(candidates))
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -601,15 +588,13 @@ func (p *Pipeline) rankByAPI(
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	feedbackItems := make([]*logics.FeedbackItem, 0, len(contextUserFeedback))
-	for _, fb := range contextUserFeedback {
-		if item, exist := itemMap[fb.ItemId]; exist {
-			feedbackItems = append(feedbackItems, &logics.FeedbackItem{
-				FeedbackType: fb.FeedbackType,
-				Item:         *item,
-			})
+	feedbackItems := lo.FilterMap(contextUserFeedback, func(fb data.Feedback, _ int) (*logics.FeedbackItem, bool) {
+		item, exists := itemMap[fb.ItemId]
+		if !exists {
+			return nil, false
 		}
-	}
+		return &logics.FeedbackItem{FeedbackType: fb.FeedbackType, Item: *item}, true
+	})
 	// rank by API
 	pCtx.Detach()
 	parsed, err := ranker.Rank(ctx, user, feedbackItems, items)
@@ -728,12 +713,10 @@ func NewItemCache(client data.Database) *ItemCache {
 }
 
 func (c *ItemCache) GetSlice(ctx context.Context, itemIds []string) ([]*data.Item, error) {
-	requests := make([]string, 0, len(itemIds))
-	for _, itemId := range itemIds {
-		if _, exist := c.Data.Load(itemId); !exist {
-			requests = append(requests, itemId)
-		}
-	}
+	requests := lo.Filter(itemIds, func(itemId string, _ int) bool {
+		_, exists := c.Data.Load(itemId)
+		return !exists
+	})
 	response, err := c.Client.BatchGetItems(ctx, requests, data.GetOptions{})
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -742,16 +725,14 @@ func (c *ItemCache) GetSlice(ctx context.Context, itemIds []string) ([]*data.Ite
 		response[i].Labels = compressLabelsEmbeddings(c.Pool, response[i].Labels)
 		c.Data.Store(response[i].ItemId, &response[i])
 	}
-	items := make([]*data.Item, 0, len(itemIds))
-	for _, itemId := range itemIds {
-		if val, exist := c.Data.Load(itemId); exist {
-			item := val.(*data.Item)
-			if !item.IsHidden {
-				items = append(items, item)
-			}
+	return lo.FilterMap(itemIds, func(itemId string, _ int) (*data.Item, bool) {
+		val, exists := c.Data.Load(itemId)
+		if !exists {
+			return nil, false
 		}
-	}
-	return items, nil
+		item := val.(*data.Item)
+		return item, !item.IsHidden
+	}), nil
 }
 
 func (c *ItemCache) GetMap(ctx context.Context, itemIds []string) (map[string]*data.Item, error) {
@@ -759,7 +740,7 @@ func (c *ItemCache) GetMap(ctx context.Context, itemIds []string) (map[string]*d
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	return lo.SliceToMap(items, func(item *data.Item) (string, *data.Item) {
-		return item.ItemId, item
+	return lo.KeyBy(items, func(item *data.Item) string {
+		return item.ItemId
 	}), nil
 }

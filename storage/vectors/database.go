@@ -24,6 +24,7 @@ import (
 	"github.com/gorse-io/gorse/common/floats"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 )
 
 type Distance int
@@ -179,10 +180,9 @@ func Purge(ctx context.Context, database Database) error {
 }
 
 func orderVectors(ids []string, vectors []Vector) []Vector {
-	byID := make(map[string]Vector, len(vectors))
-	for _, vector := range vectors {
-		byID[vector.Id] = vector
-	}
+	byID := lo.KeyBy(vectors, func(vector Vector) string {
+		return vector.Id
+	})
 	ordered := make([]Vector, 0, len(vectors))
 	seen := make(map[string]struct{}, len(ids))
 	for _, id := range ids {
