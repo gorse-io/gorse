@@ -936,46 +936,56 @@ func (config *Config) Validate() error {
 		return nil
 	}
 
-	storeValidator := func(prefixes ...string) validator.Func {
-		return func(fl validator.FieldLevel) bool {
-			url := fl.Field().String()
-			return lo.ContainsBy(prefixes, func(prefix string) bool {
-				return strings.HasPrefix(url, prefix)
-			})
-		}
-	}
 	validate := validator.New()
-	if err := validate.RegisterValidation("data_store", storeValidator(
-		storage.MongoPrefix,
-		storage.MongoSrvPrefix,
-		storage.MySQLPrefix,
-		storage.PostgresPrefix,
-		storage.PostgreSQLPrefix,
-		storage.SQLitePrefix,
-	)); err != nil {
+	if err := validate.RegisterValidation("data_store", func(fl validator.FieldLevel) bool {
+		prefixes := []string{
+			storage.MongoPrefix,
+			storage.MongoSrvPrefix,
+			storage.MySQLPrefix,
+			storage.PostgresPrefix,
+			storage.PostgreSQLPrefix,
+			storage.SQLitePrefix,
+		}
+		url := fl.Field().String()
+		return lo.ContainsBy(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(url, prefix)
+		})
+	}); err != nil {
 		return errors.WithStack(err)
 	}
-	if err := validate.RegisterValidation("cache_store", storeValidator(
-		storage.RedisPrefix,
-		storage.RedissPrefix,
-		storage.RedisClusterPrefix,
-		storage.RedissClusterPrefix,
-		storage.MongoPrefix,
-		storage.MongoSrvPrefix,
-		storage.MySQLPrefix,
-		storage.PostgresPrefix,
-		storage.PostgreSQLPrefix,
-		storage.SQLitePrefix,
-	)); err != nil {
+	if err := validate.RegisterValidation("cache_store", func(fl validator.FieldLevel) bool {
+		prefixes := []string{
+			storage.RedisPrefix,
+			storage.RedissPrefix,
+			storage.RedisClusterPrefix,
+			storage.RedissClusterPrefix,
+			storage.MongoPrefix,
+			storage.MongoSrvPrefix,
+			storage.MySQLPrefix,
+			storage.PostgresPrefix,
+			storage.PostgreSQLPrefix,
+			storage.SQLitePrefix,
+		}
+		url := fl.Field().String()
+		return lo.ContainsBy(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(url, prefix)
+		})
+	}); err != nil {
 		return errors.WithStack(err)
 	}
-	if err := validate.RegisterValidation("vector_store", storeValidator(
-		storage.XvecPrefix,
-		storage.QdrantPrefix,
-		storage.WeaviatePrefix,
-		storage.WeaviatesPrefix,
-		storage.MilvusPrefix,
-	)); err != nil {
+	if err := validate.RegisterValidation("vector_store", func(fl validator.FieldLevel) bool {
+		prefixes := []string{
+			storage.XvecPrefix,
+			storage.QdrantPrefix,
+			storage.WeaviatePrefix,
+			storage.WeaviatesPrefix,
+			storage.MilvusPrefix,
+		}
+		url := fl.Field().String()
+		return lo.ContainsBy(prefixes, func(prefix string) bool {
+			return strings.HasPrefix(url, prefix)
+		})
+	}); err != nil {
 		return errors.WithStack(err)
 	}
 	if err := validate.RegisterValidation("item_expr", func(fl validator.FieldLevel) bool {
