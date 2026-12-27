@@ -155,7 +155,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	err = suite.dataClient.BatchInsertItems(ctx, []data.Item{
 		{ItemId: "source", Labels: map[string]any{"embedding": []float32{1, 0}}, Timestamp: now},
 		{ItemId: "near", Labels: map[string]any{"embedding": []float32{0.1, 0}}, Timestamp: now, Categories: []string{"movie"}},
-		{ItemId: "far", Labels: map[string]any{"embedding": []float32{0, 10}}, Timestamp: now, Categories: []string{"movie"}},
+		{ItemId: "far", Labels: map[string]any{"embedding": []float32{0, 10}, "stars": 4.5}, Timestamp: now, Categories: []string{"movie"}},
 		{ItemId: "hidden", Labels: map[string]any{"embedding": []float32{0.05, 0}}, Timestamp: now, Categories: []string{"movie"}, IsHidden: true},
 	})
 	suite.NoError(err)
@@ -187,7 +187,26 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	scores, digest, err := recommender.recommendItemToItem("embedding")(ctx)
 	suite.NoError(err)
 	suite.Equal(cfg.ItemToItem[0].Hash(&cfg), digest)
-	suite.Equal([]string{"near", "far"}, cache.ScoreIDs(scores))
+	suite.Require().Equal([]string{"near", "far"}, cache.ScoreIDs(scores))
+
+	cfg.ItemToItem[0].Score = `score + (item.Labels.stars ?? 0)`
+	reranked, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+	suite.Require().NoError(err)
+	suite.Require().Len(reranked, 1)
+	suite.Equal("far", reranked[0].Id)
+	suite.InDelta(scores[1].Score+4.5, reranked[0].Score, 1e-6)
+	suite.Equal([]string{"movie"}, reranked[0].Categories)
+
+	cfg.ItemToItem[0].Score = `item.Labels.stars`
+	fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2)
+	suite.Require().NoError(err)
+	suite.Equal(scores, fallback)
+
+	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
+		cfg.ItemToItem[0].Score = score
+		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+		suite.ErrorContains(err, "compile item-to-item score", score)
+	}
 
 	collection := vectors.ItemToItemCollection("tags-vector")
 	suite.NoError(suite.vectorClient.AddCollection(ctx, collection, 0, vectors.Dot, vectors.VectorConfig{}))

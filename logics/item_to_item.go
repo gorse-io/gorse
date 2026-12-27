@@ -15,6 +15,7 @@
 package logics
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"go.uber.org/zap"
 )
 
@@ -94,11 +96,52 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 		}
 		score := float64(neighbor.Score) * scoreScale
 		scores = append(scores, cache.Score{Id: neighbor.Id, Score: score, Categories: neighbor.Categories})
-		if len(scores) == n {
+		if itemToItemConfig.Score == "" && len(scores) == n {
 			break
 		}
 	}
-	return scores, nil
+	if itemToItemConfig.Score == "" || len(scores) == 0 {
+		return scores, nil
+	}
+	scores, err = RerankItemToItem(ctx, dataClient, itemToItemConfig, scores)
+	if err != nil {
+		return nil, err
+	}
+	return scores[:min(n, len(scores))], nil
+}
+
+func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
+	program, err := expr.Compile(cfg.Score, expr.Env(map[string]any{
+		"score": float64(0),
+		"item":  data.Item{},
+	}), expr.AsFloat64())
+	if err != nil {
+		return nil, errors.Wrap(err, "compile item-to-item score")
+	}
+	ids := cache.ScoreIDs(scores)
+	items, err := dataClient.BatchGetItems(ctx, ids, data.GetOptions{})
+	if err != nil {
+		return nil, errors.WithStack(err)
+	}
+	byID := lo.KeyBy(items, func(item data.Item) string {
+		return item.ItemId
+	})
+	reranked := make([]cache.Score, 0, len(scores))
+	for _, score := range scores {
+		item, ok := byID[score.Id]
+		if !ok {
+			continue
+		}
+		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
+		if err != nil {
+			log.Logger().Error("failed to evaluate item-to-item score", zap.String("item_id", score.Id), zap.Error(err))
+			return scores, nil
+		}
+		score.Score = value.(float64)
+		reranked = append(reranked, score)
+	}
+	slices.SortStableFunc(reranked, func(a, b cache.Score) int { return cmp.Compare(b.Score, a.Score) })
+	return reranked, nil
 }
 
 func NewItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (ItemToItem, error) {
