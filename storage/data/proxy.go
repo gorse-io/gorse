@@ -27,6 +27,7 @@ import (
 	"github.com/gorse-io/gorse/protocol"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -63,14 +64,114 @@ func timeFromPB(timestamp *timestamppb.Timestamp) time.Time {
 	return timestamp.AsTime()
 }
 
+func itemsToPB(items []Item) ([]*protocol.Item, error) {
+	return lo.MapErr(items, func(item Item, _ int) (*protocol.Item, error) {
+		labels, err := json.Marshal(item.Labels)
+		if err != nil {
+			return nil, err
+		}
+		return &protocol.Item{
+			ItemId:     item.ItemId,
+			IsHidden:   item.IsHidden,
+			Categories: item.Categories,
+			Timestamp:  timestamppb.New(item.Timestamp),
+			Labels:     labels,
+			Comment:    item.Comment,
+			UpdateAt:   timestamppb.New(item.UpdateAt),
+		}, nil
+	})
+}
+
+func itemsFromPB(items []*protocol.Item) ([]Item, error) {
+	return lo.MapErr(items, func(item *protocol.Item, _ int) (Item, error) {
+		var labels any
+		if err := json.Unmarshal(item.Labels, &labels); err != nil {
+			return Item{}, err
+		}
+		return Item{
+			ItemId:     item.ItemId,
+			IsHidden:   item.IsHidden,
+			Categories: item.Categories,
+			Timestamp:  item.Timestamp.AsTime(),
+			Labels:     labels,
+			Comment:    item.Comment,
+			UpdateAt:   timeFromPB(item.UpdateAt),
+		}, nil
+	})
+}
+
+func usersToPB(users []User) ([]*protocol.User, error) {
+	return lo.MapErr(users, func(user User, _ int) (*protocol.User, error) {
+		labels, err := json.Marshal(user.Labels)
+		if err != nil {
+			return nil, err
+		}
+		return &protocol.User{
+			UserId:   user.UserId,
+			Labels:   labels,
+			Comment:  user.Comment,
+			UpdateAt: timestamppb.New(user.UpdateAt),
+		}, nil
+	})
+}
+
+func usersFromPB(users []*protocol.User) ([]User, error) {
+	return lo.MapErr(users, func(user *protocol.User, _ int) (User, error) {
+		var labels any
+		if err := json.Unmarshal(user.Labels, &labels); err != nil {
+			return User{}, err
+		}
+		return User{
+			UserId:   user.UserId,
+			Labels:   labels,
+			Comment:  user.Comment,
+			UpdateAt: timeFromPB(user.UpdateAt),
+		}, nil
+	})
+}
+
+func feedbackTypeNames(types []*protocol.FeedbackTypeExpression) []string {
+	if len(types) == 0 {
+		return nil
+	}
+	return lo.Map(types, func(t *protocol.FeedbackTypeExpression, _ int) string {
+		return t.FeedbackType
+	})
+}
+
+func feedbackTypesToPB(types []string) []*protocol.FeedbackTypeExpression {
+	if len(types) == 0 {
+		return nil
+	}
+	return lo.Map(types, func(t string, _ int) *protocol.FeedbackTypeExpression {
+		return &protocol.FeedbackTypeExpression{FeedbackType: t}
+	})
+}
+
+func feedbackExpressionsFromPB(types []*protocol.FeedbackTypeExpression) []expression.FeedbackTypeExpression {
+	return lo.Map(types, func(t *protocol.FeedbackTypeExpression, _ int) expression.FeedbackTypeExpression {
+		var expr expression.FeedbackTypeExpression
+		expr.FromPB(t)
+		return expr
+	})
+}
+
+func feedbackExpressionsToPB(types []expression.FeedbackTypeExpression) []*protocol.FeedbackTypeExpression {
+	if len(types) == 0 {
+		return nil
+	}
+	return lo.Map(types, func(t expression.FeedbackTypeExpression, _ int) *protocol.FeedbackTypeExpression {
+		return t.ToPB()
+	})
+}
+
 func feedbackToPB(feedback []Feedback) ([]*protocol.Feedback, error) {
-	pbFeedback := make([]*protocol.Feedback, len(feedback))
-	for i, f := range feedback {
+	return lo.MapErr(feedback, func(f Feedback, _ int) (*protocol.Feedback, error) {
 		labels, err := json.Marshal(f.Labels)
 		if err != nil {
 			return nil, err
 		}
-		pbFeedback[i] = &protocol.Feedback{
+		return &protocol.Feedback{
 			FeedbackType: f.FeedbackType,
 			UserId:       f.UserId,
 			ItemId:       f.ItemId,
@@ -80,21 +181,19 @@ func feedbackToPB(feedback []Feedback) ([]*protocol.Feedback, error) {
 			CreatedAt:    timestamppb.New(f.CreatedAt),
 			Labels:       labels,
 			Comment:      f.Comment,
-		}
-	}
-	return pbFeedback, nil
+		}, nil
+	})
 }
 
 func feedbackFromPB(pbFeedback []*protocol.Feedback) ([]Feedback, error) {
-	feedback := make([]Feedback, len(pbFeedback))
-	for i, f := range pbFeedback {
+	return lo.MapErr(pbFeedback, func(f *protocol.Feedback, _ int) (Feedback, error) {
 		var labels any
 		if len(f.Labels) > 0 {
 			if err := json.Unmarshal(f.Labels, &labels); err != nil {
-				return nil, err
+				return Feedback{}, err
 			}
 		}
-		feedback[i] = Feedback{
+		return Feedback{
 			FeedbackType: f.FeedbackType,
 			UserId:       f.UserId,
 			ItemId:       f.ItemId,
@@ -104,9 +203,8 @@ func feedbackFromPB(pbFeedback []*protocol.Feedback) ([]Feedback, error) {
 			CreatedAt:    timeFromPB(f.CreatedAt),
 			Labels:       labels,
 			Comment:      f.Comment,
-		}
-	}
-	return feedback, nil
+		}, nil
+	})
 }
 
 func (p *ProxyServer) Reconcile(_ context.Context, in *protocol.ReconcileRequest) (*protocol.ReconcileResponse, error) {
@@ -150,21 +248,9 @@ func (p *ProxyServer) BatchGetItems(ctx context.Context, in *protocol.BatchGetIt
 	if err != nil {
 		return nil, err
 	}
-	pbItems := make([]*protocol.Item, len(items))
-	for i, item := range items {
-		labels, err := json.Marshal(item.Labels)
-		if err != nil {
-			return nil, err
-		}
-		pbItems[i] = &protocol.Item{
-			ItemId:     item.ItemId,
-			IsHidden:   item.IsHidden,
-			Categories: item.Categories,
-			Timestamp:  timestamppb.New(item.Timestamp),
-			Labels:     labels,
-			Comment:    item.Comment,
-			UpdateAt:   timestamppb.New(item.UpdateAt),
-		}
+	pbItems, err := itemsToPB(items)
+	if err != nil {
+		return nil, err
 	}
 	return &protocol.BatchGetItemsResponse{Items: pbItems}, nil
 }
@@ -257,30 +343,15 @@ func (p *ProxyServer) GetItems(ctx context.Context, in *protocol.GetItemsRequest
 	if err != nil {
 		return nil, err
 	}
-	pbItems := make([]*protocol.Item, len(items))
-	for i, item := range items {
-		labels, err := json.Marshal(item.Labels)
-		if err != nil {
-			return nil, err
-		}
-		pbItems[i] = &protocol.Item{
-			ItemId:     item.ItemId,
-			IsHidden:   item.IsHidden,
-			Categories: item.Categories,
-			Timestamp:  timestamppb.New(item.Timestamp),
-			Labels:     labels,
-			Comment:    item.Comment,
-			UpdateAt:   timestamppb.New(item.UpdateAt),
-		}
+	pbItems, err := itemsToPB(items)
+	if err != nil {
+		return nil, err
 	}
 	return &protocol.GetItemsResponse{Cursor: cursor, Items: pbItems}, nil
 }
 
 func (p *ProxyServer) GetItemFeedback(ctx context.Context, in *protocol.GetItemFeedbackRequest) (*protocol.GetFeedbackResponse, error) {
-	var types []string
-	for _, t := range in.FeedbackTypes {
-		types = append(types, t.FeedbackType)
-	}
+	types := feedbackTypeNames(in.FeedbackTypes)
 	feedback, err := p.database.GetItemFeedback(ctx, in.ItemId, types...)
 	if err != nil {
 		return nil, err
@@ -357,18 +428,9 @@ func (p *ProxyServer) GetUsers(ctx context.Context, in *protocol.GetUsersRequest
 	if err != nil {
 		return nil, err
 	}
-	pbUsers := make([]*protocol.User, len(users))
-	for i, user := range users {
-		labels, err := json.Marshal(user.Labels)
-		if err != nil {
-			return nil, err
-		}
-		pbUsers[i] = &protocol.User{
-			UserId:   user.UserId,
-			Labels:   labels,
-			Comment:  user.Comment,
-			UpdateAt: timestamppb.New(user.UpdateAt),
-		}
+	pbUsers, err := usersToPB(users)
+	if err != nil {
+		return nil, err
 	}
 	return &protocol.GetUsersResponse{Cursor: cursor, Users: pbUsers}, nil
 }
@@ -381,10 +443,7 @@ func (p *ProxyServer) GetUserFeedback(ctx context.Context, in *protocol.GetUserF
 	if in.EndTime != nil {
 		endTime = new(in.EndTime.AsTime())
 	}
-	types := make([]expression.FeedbackTypeExpression, len(in.FeedbackTypes))
-	for i, t := range in.FeedbackTypes {
-		types[i].FromPB(t)
-	}
+	types := feedbackExpressionsFromPB(in.FeedbackTypes)
 	feedback, err := p.database.GetUserFeedback(ctx, in.UserId, createdAfter, endTime, types...)
 	if err != nil {
 		return nil, err
@@ -397,10 +456,7 @@ func (p *ProxyServer) GetUserFeedback(ctx context.Context, in *protocol.GetUserF
 }
 
 func (p *ProxyServer) GetUserItemFeedback(ctx context.Context, in *protocol.GetUserItemFeedbackRequest) (*protocol.GetFeedbackResponse, error) {
-	var types []string
-	for _, t := range in.FeedbackTypes {
-		types = append(types, t.FeedbackType)
-	}
+	types := feedbackTypeNames(in.FeedbackTypes)
 	feedback, err := p.database.GetUserItemFeedback(ctx, in.UserId, in.ItemId, types...)
 	if err != nil {
 		return nil, err
@@ -434,10 +490,7 @@ func (p *ProxyServer) GetFeedback(ctx context.Context, in *protocol.GetFeedbackR
 	if in.EndTime != nil {
 		endTime = new(in.EndTime.AsTime())
 	}
-	var types []string
-	for _, t := range in.FeedbackTypes {
-		types = append(types, t.FeedbackType)
-	}
+	types := feedbackTypeNames(in.FeedbackTypes)
 	cursor, feedback, err := p.database.GetFeedback(ctx, in.Cursor, int(in.N), beginTime, endTime, types...)
 	if err != nil {
 		return nil, err
@@ -452,20 +505,11 @@ func (p *ProxyServer) GetFeedback(ctx context.Context, in *protocol.GetFeedbackR
 func (p *ProxyServer) GetUserStream(in *protocol.GetUserStreamRequest, stream grpc.ServerStreamingServer[protocol.GetUserStreamResponse]) error {
 	usersChan, errChan := p.database.GetUserStream(stream.Context(), int(in.BatchSize))
 	for users := range usersChan {
-		pbUsers := make([]*protocol.User, len(users))
-		for i, user := range users {
-			labels, err := json.Marshal(user.Labels)
-			if err != nil {
-				return err
-			}
-			pbUsers[i] = &protocol.User{
-				UserId:   user.UserId,
-				Labels:   labels,
-				Comment:  user.Comment,
-				UpdateAt: timestamppb.New(user.UpdateAt),
-			}
+		pbUsers, err := usersToPB(users)
+		if err != nil {
+			return err
 		}
-		err := stream.Send(&protocol.GetUserStreamResponse{Users: pbUsers})
+		err = stream.Send(&protocol.GetUserStreamResponse{Users: pbUsers})
 		if err != nil {
 			return err
 		}
@@ -480,23 +524,11 @@ func (p *ProxyServer) GetItemStream(in *protocol.GetItemStreamRequest, stream gr
 	}
 	itemsChan, errChan := p.database.GetItemStream(stream.Context(), int(in.BatchSize), timeLimit)
 	for items := range itemsChan {
-		pbItems := make([]*protocol.Item, len(items))
-		for i, item := range items {
-			labels, err := json.Marshal(item.Labels)
-			if err != nil {
-				return err
-			}
-			pbItems[i] = &protocol.Item{
-				ItemId:     item.ItemId,
-				IsHidden:   item.IsHidden,
-				Categories: item.Categories,
-				Timestamp:  timestamppb.New(item.Timestamp),
-				Labels:     labels,
-				Comment:    item.Comment,
-				UpdateAt:   timestamppb.New(item.UpdateAt),
-			}
+		pbItems, err := itemsToPB(items)
+		if err != nil {
+			return err
 		}
-		err := stream.Send(&protocol.GetItemStreamResponse{Items: pbItems})
+		err = stream.Send(&protocol.GetItemStreamResponse{Items: pbItems})
 		if err != nil {
 			return err
 		}
@@ -513,10 +545,7 @@ func (p *ProxyServer) GetFeedbackStream(in *protocol.GetFeedbackStreamRequest, s
 		opts = append(opts, WithEndTime(in.ScanOptions.EndTime.AsTime()))
 	}
 	if in.ScanOptions.FeedbackTypes != nil {
-		types := make([]expression.FeedbackTypeExpression, len(in.ScanOptions.FeedbackTypes))
-		for i, t := range in.ScanOptions.FeedbackTypes {
-			types[i].FromPB(t)
-		}
+		types := feedbackExpressionsFromPB(in.ScanOptions.FeedbackTypes)
 		opts = append(opts, WithFeedbackTypes(types...))
 	}
 	if in.ScanOptions.BeginUserId != nil {
@@ -573,21 +602,9 @@ func (p *ProxyServer) GetLatestItems(ctx context.Context, in *protocol.GetLatest
 	if err != nil {
 		return nil, err
 	}
-	pbItems := make([]*protocol.Item, len(items))
-	for i, item := range items {
-		labels, err := json.Marshal(item.Labels)
-		if err != nil {
-			return nil, err
-		}
-		pbItems[i] = &protocol.Item{
-			ItemId:     item.ItemId,
-			IsHidden:   item.IsHidden,
-			Categories: item.Categories,
-			Timestamp:  timestamppb.New(item.Timestamp),
-			Labels:     labels,
-			Comment:    item.Comment,
-			UpdateAt:   timestamppb.New(item.UpdateAt),
-		}
+	pbItems, err := itemsToPB(items)
+	if err != nil {
+		return nil, err
 	}
 	return &protocol.GetLatestItemsResponse{Items: pbItems}, nil
 }
@@ -665,24 +682,7 @@ func (p ProxyClient) BatchGetItems(ctx context.Context, itemIds []string, opts G
 	if err != nil {
 		return nil, err
 	}
-	items := make([]Item, len(resp.Items))
-	for i, item := range resp.Items {
-		var labels any
-		err = json.Unmarshal(item.Labels, &labels)
-		if err != nil {
-			return nil, err
-		}
-		items[i] = Item{
-			ItemId:     item.ItemId,
-			IsHidden:   item.IsHidden,
-			Categories: item.Categories,
-			Timestamp:  item.Timestamp.AsTime(),
-			Labels:     labels,
-			Comment:    item.Comment,
-			UpdateAt:   timeFromPB(item.UpdateAt),
-		}
-	}
-	return items, nil
+	return itemsFromPB(resp.Items)
 }
 
 func (p ProxyClient) DeleteItem(ctx context.Context, itemId string) error {
@@ -747,23 +747,7 @@ func (p ProxyClient) GetLatestItems(ctx context.Context, n int, categories []str
 	if err != nil {
 		return nil, err
 	}
-	items := make([]Item, len(resp.Items))
-	for i, item := range resp.Items {
-		var labels any
-		if err = json.Unmarshal(item.Labels, &labels); err != nil {
-			return nil, err
-		}
-		items[i] = Item{
-			ItemId:     item.ItemId,
-			IsHidden:   item.IsHidden,
-			Categories: item.Categories,
-			Timestamp:  item.Timestamp.AsTime(),
-			Labels:     labels,
-			Comment:    item.Comment,
-			UpdateAt:   timeFromPB(item.UpdateAt),
-		}
-	}
-	return items, nil
+	return itemsFromPB(resp.Items)
 }
 
 func (p ProxyClient) ModifyItem(ctx context.Context, itemId string, patch ItemPatch, mergeLabels bool) error {
@@ -802,34 +786,17 @@ func (p ProxyClient) GetItems(ctx context.Context, cursor string, n int, beginTi
 	if err != nil {
 		return "", nil, err
 	}
-	items := make([]Item, len(resp.Items))
-	for i, item := range resp.Items {
-		var labels any
-		err = json.Unmarshal(item.Labels, &labels)
-		if err != nil {
-			return "", nil, err
-		}
-		items[i] = Item{
-			ItemId:     item.ItemId,
-			IsHidden:   item.IsHidden,
-			Categories: item.Categories,
-			Timestamp:  item.Timestamp.AsTime(),
-			Labels:     labels,
-			Comment:    item.Comment,
-			UpdateAt:   timeFromPB(item.UpdateAt),
-		}
+	items, err := itemsFromPB(resp.Items)
+	if err != nil {
+		return "", nil, err
 	}
 	return resp.Cursor, items, nil
 }
 
 func (p ProxyClient) GetItemFeedback(ctx context.Context, itemId string, feedbackTypes ...string) ([]Feedback, error) {
-	var types []*protocol.FeedbackTypeExpression
-	for _, t := range feedbackTypes {
-		types = append(types, &protocol.FeedbackTypeExpression{FeedbackType: t})
-	}
 	resp, err := p.DataStoreClient.GetItemFeedback(ctx, &protocol.GetItemFeedbackRequest{
 		ItemId:        itemId,
-		FeedbackTypes: types,
+		FeedbackTypes: feedbackTypesToPB(feedbackTypes),
 	})
 	if err != nil {
 		return nil, err
@@ -908,19 +875,9 @@ func (p ProxyClient) GetUsers(ctx context.Context, cursor string, n int) (string
 	if err != nil {
 		return "", nil, err
 	}
-	users := make([]User, len(resp.Users))
-	for i, user := range resp.Users {
-		var labels any
-		err = json.Unmarshal(user.Labels, &labels)
-		if err != nil {
-			return "", nil, err
-		}
-		users[i] = User{
-			UserId:   user.UserId,
-			Labels:   labels,
-			Comment:  user.Comment,
-			UpdateAt: timeFromPB(user.UpdateAt),
-		}
+	users, err := usersFromPB(resp.Users)
+	if err != nil {
+		return "", nil, err
 	}
 	return resp.Cursor, users, nil
 }
@@ -933,13 +890,7 @@ func (p ProxyClient) GetUserFeedback(ctx context.Context, userId string, created
 	if endTime != nil {
 		req.EndTime = timestamppb.New(*endTime)
 	}
-	if len(feedbackTypes) > 0 {
-		var types []*protocol.FeedbackTypeExpression
-		for _, t := range feedbackTypes {
-			types = append(types, t.ToPB())
-		}
-		req.FeedbackTypes = types
-	}
+	req.FeedbackTypes = feedbackExpressionsToPB(feedbackTypes)
 	resp, err := p.DataStoreClient.GetUserFeedback(ctx, req)
 	if err != nil {
 		return nil, err
@@ -952,14 +903,10 @@ func (p ProxyClient) GetUserFeedback(ctx context.Context, userId string, created
 }
 
 func (p ProxyClient) GetUserItemFeedback(ctx context.Context, userId, itemId string, feedbackTypes ...string) ([]Feedback, error) {
-	var types []*protocol.FeedbackTypeExpression
-	for _, t := range feedbackTypes {
-		types = append(types, &protocol.FeedbackTypeExpression{FeedbackType: t})
-	}
 	resp, err := p.DataStoreClient.GetUserItemFeedback(ctx, &protocol.GetUserItemFeedbackRequest{
 		UserId:        userId,
 		ItemId:        itemId,
-		FeedbackTypes: types,
+		FeedbackTypes: feedbackTypesToPB(feedbackTypes),
 	})
 	if err != nil {
 		return nil, err
@@ -1008,13 +955,7 @@ func (p ProxyClient) GetFeedback(ctx context.Context, cursor string, n int, begi
 	if endTime != nil {
 		req.EndTime = timestamppb.New(*endTime)
 	}
-	if len(feedbackTypes) > 0 {
-		var types []*protocol.FeedbackTypeExpression
-		for _, t := range feedbackTypes {
-			types = append(types, &protocol.FeedbackTypeExpression{FeedbackType: t})
-		}
-		req.FeedbackTypes = types
-	}
+	req.FeedbackTypes = feedbackTypesToPB(feedbackTypes)
 	resp, err := p.DataStoreClient.GetFeedback(ctx, req)
 	if err != nil {
 		return "", nil, err
@@ -1046,19 +987,10 @@ func (p ProxyClient) GetUserStream(ctx context.Context, batchSize int) (chan []U
 				errChan <- err
 				return
 			}
-			users := make([]User, len(resp.Users))
-			for i, user := range resp.Users {
-				var labels any
-				if err = json.Unmarshal(user.Labels, &labels); err != nil {
-					errChan <- err
-					return
-				}
-				users[i] = User{
-					UserId:   user.UserId,
-					Labels:   labels,
-					Comment:  user.Comment,
-					UpdateAt: timeFromPB(user.UpdateAt),
-				}
+			users, err := usersFromPB(resp.Users)
+			if err != nil {
+				errChan <- err
+				return
 			}
 			usersChan <- users
 		}
@@ -1086,22 +1018,10 @@ func (p ProxyClient) GetItemStream(ctx context.Context, batchSize int, timeLimit
 				errChan <- err
 				return
 			}
-			items := make([]Item, len(resp.Items))
-			for i, item := range resp.Items {
-				var labels any
-				if err = json.Unmarshal(item.Labels, &labels); err != nil {
-					errChan <- err
-					return
-				}
-				items[i] = Item{
-					ItemId:     item.ItemId,
-					IsHidden:   item.IsHidden,
-					Categories: item.Categories,
-					Timestamp:  item.Timestamp.AsTime(),
-					Labels:     labels,
-					Comment:    item.Comment,
-					UpdateAt:   timeFromPB(item.UpdateAt),
-				}
+			items, err := itemsFromPB(resp.Items)
+			if err != nil {
+				errChan <- err
+				return
 			}
 			itemsChan <- items
 		}
@@ -1114,16 +1034,12 @@ func (p ProxyClient) GetFeedbackStream(ctx context.Context, batchSize int, optio
 	for _, opt := range options {
 		opt(&o)
 	}
-	var types []*protocol.FeedbackTypeExpression
-	for _, t := range o.FeedbackTypes {
-		types = append(types, t.ToPB())
-	}
 	pbOptions := &protocol.ScanOptions{
 		BeginUserId:   o.BeginUserId,
 		EndUserId:     o.EndUserId,
 		BeginItemId:   o.BeginItemId,
 		EndItemId:     o.EndItemId,
-		FeedbackTypes: types,
+		FeedbackTypes: feedbackExpressionsToPB(o.FeedbackTypes),
 		OrderByItemId: o.OrderByItemId,
 	}
 	if o.BeginTime != nil {
