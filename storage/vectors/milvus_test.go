@@ -53,6 +53,10 @@ func (suite *MilvusTestSuite) TestInvalidSparseCollection() {
 	suite.ErrorIs(err, storage.ErrNotFound)
 }
 
+func (suite *MilvusTestSuite) TestTablePrefix() {
+	suite.testTablePrefix(milvusUri)
+}
+
 func (suite *MilvusTestSuite) TestQuantization() {
 	suite.testQuantization(QuantizationNone, 0)
 	suite.testQuantization(QuantizationRQ, 0)

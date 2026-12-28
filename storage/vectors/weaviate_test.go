@@ -50,6 +50,10 @@ func (suite *WeaviateTestSuite) SetupSuite() {
 	suite.NoError(err)
 }
 
+func (suite *WeaviateTestSuite) TestTablePrefix() {
+	suite.testTablePrefix(weaviateUri)
+}
+
 func (suite *WeaviateTestSuite) TestQuantization() {
 	suite.testQuantization(QuantizationNone, 0)
 	suite.testQuantization(QuantizationSQ, 0)

@@ -54,7 +54,8 @@ func init() {
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
-		return database, nil
+		// Class names are listed with a lowercase first letter.
+		return withTablePrefix(database, schema.LowercaseFirstLetter(tablePrefix)), nil
 	})
 }
 

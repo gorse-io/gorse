@@ -106,6 +106,38 @@ func (suite *vectorsTestSuite) TestCollections() {
 	suite.Error(err)
 }
 
+func (suite *vectorsTestSuite) testTablePrefix(uri string) {
+	ctx := suite.T().Context()
+	other, err := Open(uri, "Other_")
+	suite.Require().NoError(err)
+	defer func() { suite.NoError(other.Close()) }()
+	suite.Require().NoError(Purge(ctx, other))
+
+	// Both databases use the same collection name.
+	for _, database := range []Database{suite.Database, other} {
+		suite.Require().NoError(database.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{}))
+		collections, err := database.ListCollections(ctx)
+		suite.NoError(err)
+		suite.Equal([]string{"test"}, collections)
+		info, err := database.DescribeCollection(ctx, "test")
+		suite.NoError(err)
+		suite.Equal("test", info.Name)
+	}
+	suite.NoError(suite.AddVectors(ctx, "test", []Vector{{Id: "a", Values: []float32{1, 0, 0, 0}, Timestamp: time.Now()}}))
+	count, err := other.CountVectors(ctx, "test")
+	suite.NoError(err)
+	suite.Zero(count)
+
+	// Purging one database keeps the collections of the other.
+	suite.NoError(Purge(ctx, other))
+	collections, err := suite.ListCollections(ctx)
+	suite.NoError(err)
+	suite.Equal([]string{"test"}, collections)
+	count, err = suite.CountVectors(ctx, "test")
+	suite.NoError(err)
+	suite.EqualValues(1, count)
+}
+
 func (suite *vectorsTestSuite) TestVectors() {
 	ctx := suite.T().Context()
 	err := suite.AddCollection(ctx, "test", defaultVectorSize, Cosine, VectorConfig{})

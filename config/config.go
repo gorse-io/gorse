@@ -882,6 +882,9 @@ func LoadConfig(path string) (*Config, error) {
 	if conf.Database.DataTablePrefix == "" {
 		conf.Database.DataTablePrefix = conf.Database.TablePrefix
 	}
+	if conf.Database.VectorTablePrefix == "" {
+		conf.Database.VectorTablePrefix = conf.Database.TablePrefix
+	}
 	return &conf, nil
 }
 
