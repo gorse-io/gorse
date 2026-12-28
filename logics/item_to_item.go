@@ -110,15 +110,11 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 	return scores[:min(n, len(scores))], nil
 }
 
-func CompileItemToItemScore(score string) (*vm.Program, error) {
-	return expr.Compile(score, expr.Env(map[string]any{
+func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
+	program, err := expr.Compile(cfg.Score, expr.Env(map[string]any{
 		"score": float64(0),
 		"item":  data.Item{},
 	}), expr.AsFloat64())
-}
-
-func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
-	program, err := CompileItemToItemScore(cfg.Score)
 	if err != nil {
 		return nil, errors.Wrap(err, "compile item-to-item score")
 	}

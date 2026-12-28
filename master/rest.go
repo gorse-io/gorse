@@ -31,6 +31,7 @@ import (
 	mapset "github.com/deckarep/golang-set/v2"
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
+	"github.com/expr-lang/expr"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/gorilla/securecookie"
 	_ "github.com/gorse-io/dashboard"
@@ -1137,7 +1138,10 @@ func (m *Master) getItemToItem(request *restful.Request, response *restful.Respo
 	categories := request.QueryParameters("category")
 	cfg := *itemToItemConfig
 	if score := request.QueryParameter("score"); score != "" {
-		if _, err := logics.CompileItemToItemScore(score); err != nil {
+		if _, err := expr.Compile(score, expr.Env(map[string]any{
+			"score": float64(0),
+			"item":  data.Item{},
+		}), expr.AsFloat64()); err != nil {
 			server.BadRequest(response, err)
 			return
 		}
