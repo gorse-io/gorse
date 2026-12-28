@@ -17,6 +17,7 @@ package logics
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -51,7 +52,23 @@ type ItemToItem interface {
 	Clean() error
 }
 
-func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int) ([]cache.Score, error) {
+var ErrInvalidItemToItemScore = errors.New("invalid item-to-item score")
+
+func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int, strictScore bool) ([]cache.Score, error) {
+	var program *vm.Program
+	if itemToItemConfig.Score != "" {
+		var err error
+		program, err = expr.Compile(itemToItemConfig.Score, expr.Env(map[string]any{
+			"score": float64(0),
+			"item":  data.Item{},
+		}), expr.AsFloat64())
+		if err != nil {
+			if strictScore {
+				return nil, fmt.Errorf("%w: compile item-to-item score: %w", ErrInvalidItemToItemScore, err)
+			}
+			log.Logger().Error("failed to compile item-to-item score", zap.Error(err))
+		}
+	}
 	collection := vectors.ItemToItemCollection(itemToItemConfig.Name)
 	var query vectors.Vector
 	if itemToItemConfig.Type == "embedding" {
@@ -96,28 +113,21 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 		}
 		score := float64(neighbor.Score) * scoreScale
 		scores = append(scores, cache.Score{Id: neighbor.Id, Score: score, Categories: neighbor.Categories})
-		if itemToItemConfig.Score == "" && len(scores) == n {
+		if program == nil && len(scores) == n {
 			break
 		}
 	}
-	if itemToItemConfig.Score == "" || len(scores) == 0 {
+	if program == nil || len(scores) == 0 {
 		return scores, nil
 	}
-	scores, err = RerankItemToItem(ctx, dataClient, itemToItemConfig, scores)
+	scores, err = RerankItemToItem(ctx, dataClient, program, scores, strictScore)
 	if err != nil {
 		return nil, err
 	}
 	return scores[:min(n, len(scores))], nil
 }
 
-func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
-	program, err := expr.Compile(cfg.Score, expr.Env(map[string]any{
-		"score": float64(0),
-		"item":  data.Item{},
-	}), expr.AsFloat64())
-	if err != nil {
-		return nil, errors.Wrap(err, "compile item-to-item score")
-	}
+func RerankItemToItem(ctx context.Context, dataClient data.Database, program *vm.Program, scores []cache.Score, strictScore bool) ([]cache.Score, error) {
 	ids := cache.ScoreIDs(scores)
 	items, err := dataClient.BatchGetItems(ctx, ids, data.GetOptions{})
 	if err != nil {
@@ -134,6 +144,9 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 		}
 		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
 		if err != nil {
+			if strictScore {
+				return nil, fmt.Errorf("%w: evaluate item-to-item score for %s: %w", ErrInvalidItemToItemScore, score.Id, err)
+			}
 			log.Logger().Error("failed to evaluate item-to-item score", zap.String("item_id", score.Id), zap.Error(err))
 			return scores, nil
 		}

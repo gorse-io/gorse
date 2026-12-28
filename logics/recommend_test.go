@@ -190,7 +190,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Require().Equal([]string{"near", "far"}, cache.ScoreIDs(scores))
 
 	cfg.ItemToItem[0].Score = `score + (item.Labels.stars ?? 0)`
-	reranked, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+	reranked, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1, true)
 	suite.Require().NoError(err)
 	suite.Require().Len(reranked, 1)
 	suite.Equal("far", reranked[0].Id)
@@ -198,14 +198,17 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	suite.Equal([]string{"movie"}, reranked[0].Categories)
 
 	cfg.ItemToItem[0].Score = `item.Labels.stars`
-	fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2)
+	fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2, false)
 	suite.Require().NoError(err)
 	suite.Equal(scores, fallback)
 
 	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
 		cfg.ItemToItem[0].Score = score
-		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1)
+		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1, true)
 		suite.ErrorContains(err, "compile item-to-item score", score)
+		fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2, false)
+		suite.Require().NoError(err)
+		suite.Equal(scores, fallback)
 	}
 
 	collection := vectors.ItemToItemCollection("tags-vector")

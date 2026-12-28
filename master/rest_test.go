@@ -594,14 +594,16 @@ func (suite *MasterAPITestSuite) TestItemToItem() {
 		Status(http.StatusOK).
 		Body(marshal(suite.T(), []ScoredItem{{Item: items[1].Item, Score: 6}})).
 		End()
-	apitest.New().
-		Handler(suite.handler).
-		Get("/api/dashboard/item-to-item/neighbors/0").
-		Header("Cookie", suite.cookie).
-		Query("score", "score +").
-		Expect(suite.T()).
-		Status(http.StatusBadRequest).
-		End()
+	for _, score := range []string{"score +", "item.Labels.stars"} {
+		apitest.New().
+			Handler(suite.handler).
+			Get("/api/dashboard/item-to-item/neighbors/0").
+			Header("Cookie", suite.cookie).
+			Query("score", score).
+			Expect(suite.T()).
+			Status(http.StatusBadRequest).
+			End()
+	}
 	apitest.New().
 		Handler(suite.handler).
 		Get("/api/dashboard/item-to-item/neighbors/0").
