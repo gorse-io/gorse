@@ -863,7 +863,7 @@ func (s *RestServer) SearchItemToItem(itemToItemConfig config.ItemToItemConfig, 
 		}
 	}
 	queryN := max(offset+n+readItems.Cardinality(), s.Config.Recommend.CacheSize)
-	results, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, itemId, nil, queryN)
+	results, err := logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, itemId, nil, queryN, false)
 	if err != nil {
 		InternalServerError(response, err)
 		return
@@ -1134,7 +1134,7 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 	results := make([][]cache.Score, len(uniqueIDs))
 	err = parallel.Parallel(ctx, len(uniqueIDs), min(runtime.NumCPU(), len(uniqueIDs)), func(_, i int) error {
 		var err error
-		results[i], err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, uniqueIDs[i], nil, s.Config.Recommend.CacheSize)
+		results[i], err = logics.QueryItemToItem(ctx, s.DataClient, s.VectorClient, itemToItemConfig, uniqueIDs[i], nil, s.Config.Recommend.CacheSize, false)
 		return err
 	})
 	if err != nil {

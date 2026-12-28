@@ -51,7 +51,7 @@ type ItemToItem interface {
 	Clean() error
 }
 
-func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int) ([]cache.Score, error) {
+func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient vectors.Database, itemToItemConfig config.ItemToItemConfig, itemId string, categories []string, n int, strictScore bool) ([]cache.Score, error) {
 	collection := vectors.ItemToItemCollection(itemToItemConfig.Name)
 	var query vectors.Vector
 	if itemToItemConfig.Type == "embedding" {
@@ -103,20 +103,24 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 	if itemToItemConfig.Score == "" || len(scores) == 0 {
 		return scores, nil
 	}
-	scores, err = RerankItemToItem(ctx, dataClient, itemToItemConfig, scores)
+	scores, err = RerankItemToItem(ctx, dataClient, itemToItemConfig, scores, strictScore)
 	if err != nil {
 		return nil, err
 	}
 	return scores[:min(n, len(scores))], nil
 }
 
-func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score) ([]cache.Score, error) {
+func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.ItemToItemConfig, scores []cache.Score, strictScore bool) ([]cache.Score, error) {
 	program, err := expr.Compile(cfg.Score, expr.Env(map[string]any{
 		"score": float64(0),
 		"item":  data.Item{},
 	}), expr.AsFloat64())
 	if err != nil {
-		return nil, errors.Wrap(err, "compile item-to-item score")
+		if strictScore {
+			return nil, err
+		}
+		log.Logger().Error("failed to compile item-to-item score", zap.Error(err))
+		return scores, nil
 	}
 	ids := cache.ScoreIDs(scores)
 	items, err := dataClient.BatchGetItems(ctx, ids, data.GetOptions{})
@@ -134,6 +138,9 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 		}
 		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
 		if err != nil {
+			if strictScore {
+				return nil, err
+			}
 			log.Logger().Error("failed to evaluate item-to-item score", zap.String("item_id", score.Id), zap.Error(err))
 			return scores, nil
 		}

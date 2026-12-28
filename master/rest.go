@@ -223,6 +223,7 @@ func (m *Master) CreateWebService() {
 		Metadata(restfulspec.KeyOpenAPITags, []string{"recommendation"}).
 		Param(ws.PathParameter("item-id", "identifier of the item").DataType("string")).
 		Param(ws.QueryParameter("n", "number of returned items").DataType("int")).
+		Param(ws.QueryParameter("score", "numeric expression using item and score to override the configured ranking").DataType("string")).
 		Param(ws.QueryParameter("offset", "offset of the list").DataType("int")).
 		Returns(http.StatusOK, "OK", []ScoredItem{}).
 		Writes([]ScoredItem{}))
@@ -1134,7 +1135,12 @@ func (m *Master) getItemToItem(request *restful.Request, response *restful.Respo
 	}
 	ctx := request.Request.Context()
 	categories := request.QueryParameters("category")
-	scores, err := logics.QueryItemToItem(ctx, m.DataClient, m.VectorClient, *itemToItemConfig, itemId, nil, max(offset+n, m.Config.Recommend.CacheSize))
+	cfg := *itemToItemConfig
+	score := request.QueryParameter("score")
+	if score != "" {
+		cfg.Score = score
+	}
+	scores, err := logics.QueryItemToItem(ctx, m.DataClient, m.VectorClient, cfg, itemId, nil, max(offset+n, m.Config.Recommend.CacheSize), score != "")
 	if err != nil {
 		server.InternalServerError(response, err)
 		return
