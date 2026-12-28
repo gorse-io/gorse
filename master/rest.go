@@ -1141,10 +1141,6 @@ func (m *Master) getItemToItem(request *restful.Request, response *restful.Respo
 		cfg.Score = score
 	}
 	scores, err := logics.QueryItemToItem(ctx, m.DataClient, m.VectorClient, cfg, itemId, nil, max(offset+n, m.Config.Recommend.CacheSize), score != "")
-	if errors.Is(err, logics.ErrInvalidItemToItemScore) {
-		server.BadRequest(response, err)
-		return
-	}
 	if err != nil {
 		server.InternalServerError(response, err)
 		return

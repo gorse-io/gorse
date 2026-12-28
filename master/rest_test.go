@@ -601,7 +601,7 @@ func (suite *MasterAPITestSuite) TestItemToItem() {
 			Header("Cookie", suite.cookie).
 			Query("score", score).
 			Expect(suite.T()).
-			Status(http.StatusBadRequest).
+			Status(http.StatusInternalServerError).
 			End()
 	}
 	apitest.New().

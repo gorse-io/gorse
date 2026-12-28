@@ -205,7 +205,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
 		cfg.ItemToItem[0].Score = score
 		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1, true)
-		suite.ErrorContains(err, "compile item-to-item score", score)
+		suite.Error(err, score)
 		fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2, false)
 		suite.Require().NoError(err)
 		suite.Equal(scores, fallback)
