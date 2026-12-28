@@ -63,7 +63,7 @@ func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient
 		}
 		columnFunc, err := expr.Compile(userToUserConfig.Column, expr.Env(map[string]any{"user": data.User{}}))
 		if err != nil {
-			return nil, errors.WithStack(err)
+			return nil, status.Errorf(codes.Internal, "invalid user column expression: %v", err)
 		}
 		query.HValues = extractUserEmbedding(&user, columnFunc)
 		if len(query.HValues) == 0 {
@@ -103,28 +103,28 @@ func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient
 
 func NewUserToUser(cfg config.UserToUserConfig, scanTime time.Time, opts *UserToUserOptions) (UserToUser, error) {
 	if opts == nil || opts.VectorClient == nil {
-		return nil, errors.New("vector database is required for user-to-user")
+		return nil, status.Error(codes.Unavailable, "vector database is required for user-to-user")
 	}
 	switch cfg.Type {
 	case "embedding":
 		return newEmbeddingUserToUser(cfg, scanTime, opts)
 	case "tags":
 		if opts.TagsIDF == nil {
-			return nil, errors.New("tags IDF is required for tags user-to-user")
+			return nil, status.Error(codes.FailedPrecondition, "tags IDF is required for tags user-to-user")
 		}
 		return newTagsUserToUser(cfg, scanTime, opts, opts.TagsIDF)
 	case "items":
 		if opts.ItemsIDF == nil {
-			return nil, errors.New("items IDF is required for items user-to-user")
+			return nil, status.Error(codes.FailedPrecondition, "items IDF is required for items user-to-user")
 		}
 		return newItemsUserToUser(cfg, scanTime, opts, opts.ItemsIDF)
 	case "auto":
 		if opts.TagsIDF == nil || opts.ItemsIDF == nil {
-			return nil, errors.New("tags IDF and items IDF are required for auto user-to-user")
+			return nil, status.Error(codes.FailedPrecondition, "tags IDF and items IDF are required for auto user-to-user")
 		}
 		return newAutoUserToUser(cfg, scanTime, opts, opts.TagsIDF, opts.ItemsIDF)
 	default:
-		return nil, errors.New("unknown user-to-user method")
+		return nil, status.Error(codes.InvalidArgument, "unknown user-to-user method")
 	}
 }
 
@@ -147,7 +147,7 @@ type embeddingUserToUser struct {
 func newEmbeddingUserToUser(cfg config.UserToUserConfig, scanTime time.Time, opts *UserToUserOptions) (UserToUser, error) {
 	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"user": data.User{}}))
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.InvalidArgument, "invalid user column expression: %v", err)
 	}
 	return &embeddingUserToUser{
 		VectorWriter: newUserToUserVectorWriter(cfg, scanTime, opts.LastUpdateAt, opts, false),
@@ -186,7 +186,7 @@ type tagsUserToUser struct {
 func newTagsUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *UserToUserOptions, idf []float32) (UserToUser, error) {
 	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"user": data.User{}}))
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.InvalidArgument, "invalid user column expression: %v", err)
 	}
 	return &tagsUserToUser{
 		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, time.Time{}, opts, true),
@@ -218,7 +218,7 @@ type itemsUserToUser struct {
 
 func newItemsUserToUser(cfg config.UserToUserConfig, timestamp time.Time, opts *UserToUserOptions, idf []float32) (UserToUser, error) {
 	if cfg.Column != "" {
-		return nil, errors.New("column is not supported in items user-to-user")
+		return nil, status.Error(codes.InvalidArgument, "column is not supported in items user-to-user")
 	}
 	return &itemsUserToUser{
 		VectorWriter: newUserToUserVectorWriter(cfg, timestamp, time.Time{}, opts, true),

@@ -17,7 +17,6 @@ package logics
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net"
@@ -35,6 +34,8 @@ import (
 	"github.com/nikolalohinski/gonja/v2"
 	"github.com/nikolalohinski/gonja/v2/exec"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type FeedbackItem struct {
@@ -50,11 +51,11 @@ type rankerBase struct {
 func newRankerBase(queryTemplate, docTemplate string) (rankerBase, error) {
 	qTpl, err := gonja.FromString(queryTemplate)
 	if err != nil {
-		return rankerBase{}, err
+		return rankerBase{}, status.Errorf(codes.InvalidArgument, "invalid query template: %v", err)
 	}
 	dTpl, err := gonja.FromString(docTemplate)
 	if err != nil {
-		return rankerBase{}, err
+		return rankerBase{}, status.Errorf(codes.InvalidArgument, "invalid document template: %v", err)
 	}
 	return rankerBase{queryTemplate: qTpl, docTemplate: dTpl}, nil
 }
@@ -65,13 +66,13 @@ func (r *rankerBase) render(user *data.User, feedback []*FeedbackItem, items []*
 		"user":     user,
 		"feedback": feedback,
 	})); err != nil {
-		return "", nil, err
+		return "", nil, status.Errorf(codes.Internal, "failed to render query template: %v", err)
 	}
 	documents := make([]string, len(items))
 	for i, item := range items {
 		var document strings.Builder
 		if err := r.docTemplate.Execute(&document, exec.NewContext(map[string]any{"item": item})); err != nil {
-			return "", nil, err
+			return "", nil, status.Errorf(codes.Internal, "failed to render document template: %v", err)
 		}
 		documents[i] = document.String()
 	}
@@ -118,6 +119,9 @@ func (r *Reranker) Rank(ctx context.Context, user *data.User, feedback []*Feedba
 	// sort items
 	result := make([]cache.Score, len(resp.Results))
 	for i, rerankResult := range resp.Results {
+		if rerankResult.Index < 0 || rerankResult.Index >= len(items) {
+			return nil, status.Errorf(codes.Internal, "invalid reranker result index %d", rerankResult.Index)
+		}
 		result[i].Id = items[rerankResult.Index].ItemId
 		result[i].Score = rerankResult.RelevanceScore
 	}
@@ -165,11 +169,11 @@ func (r *Decision) Rank(ctx context.Context, user *data.User, feedback []*Feedba
 	for _, item := range items {
 		answer, exists := response.Answers[item.ItemId]
 		if !exists || answer.Type != "noul" || answer.Noul == nil {
-			return nil, fmt.Errorf("decision response is missing a noul probability for item %q", item.ItemId)
+			return nil, status.Errorf(codes.Internal, "decision response is missing a noul probability for item %q", item.ItemId)
 		}
 		score := *answer.Noul
 		if math.IsNaN(score) || math.IsInf(score, 0) || score < 0 || score > 1 {
-			return nil, fmt.Errorf("decision response has an invalid noul probability for item %q: %g", item.ItemId, score)
+			return nil, status.Errorf(codes.Internal, "decision response has an invalid noul probability for item %q: %g", item.ItemId, score)
 		}
 		scores = append(scores, cache.Score{Id: item.ItemId, Score: score})
 	}
@@ -184,8 +188,14 @@ func (r *rankerBase) retry(ctx context.Context, rank func() error) error {
 			return err
 		}
 		err := rank()
-		if !r.retryable(err) || attempt == maxAttempts {
+		if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
+		}
+		if !r.retryable(err) {
+			return status.Errorf(codes.Internal, "ranker request failed: %v", err)
+		}
+		if attempt == maxAttempts {
+			return status.Errorf(codes.Unavailable, "ranker request failed: %v", err)
 		}
 		delay := time.Second << (attempt - 1)
 		log.Logger().Warn("ranker request failed, retrying",
@@ -204,9 +214,6 @@ func (r *rankerBase) retry(ctx context.Context, rank func() error) error {
 }
 
 func (r *rankerBase) retryable(err error) bool {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return false
-	}
 	var rerankErr *reranker.APIError
 	var decisionErr *decision.APIError
 	var statusCode int

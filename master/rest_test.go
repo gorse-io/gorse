@@ -766,6 +766,20 @@ func (suite *MasterAPITestSuite) TestGetNonPersonalizedRecommends() {
 }
 
 func (suite *MasterAPITestSuite) TestGetExternal() {
+	for _, invalid := range []string{
+		"42", `"not json"`, `throw new Error("private")`,
+		`fetch("/relative").body`, `fetch("ftp://localhost").body`, `fetch("https:///path").body`,
+		`fetch("http://localhost", {method: "bad method"}).body`,
+		`fetch({url: 42}).body`, `fetch("http://localhost", {method: 42}).body`,
+		`fetch("http://localhost", {body: 42}).body`, `fetch("http://localhost", {headers: 42}).body`,
+		`fetch("http://localhost", {headers: {key: 42}}).body`,
+		`fetch("http://localhost", {headers: {"bad key": "value"}}).body`,
+	} {
+		apitest.New().Handler(suite.handler).Get("/api/dashboard/external").
+			Header("Cookie", suite.cookie).Query("script", base64.StdEncoding.EncodeToString([]byte(invalid))).
+			Expect(suite.T()).Status(http.StatusBadRequest).End()
+	}
+
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("user_id") == "1" {
 			fmt.Fprintln(w, `["x","y"]`)

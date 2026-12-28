@@ -27,9 +27,10 @@ import (
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
-	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type NonPersonalized struct {
@@ -49,12 +50,12 @@ func NewNonPersonalized(cfg config.NonPersonalizedConfig, n int, timestamp time.
 		"feedback": []data.Feedback{},
 	}))
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.InvalidArgument, "invalid score expression: %v", err)
 	}
 	switch scoreFunc.Node().Type().Kind() {
 	case reflect.Float64, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 	default:
-		return nil, errors.New("score function must return float64")
+		return nil, status.Error(codes.InvalidArgument, "score function must return float64")
 	}
 	// Compile filter expression
 	var filterFunc *vm.Program
@@ -64,10 +65,10 @@ func NewNonPersonalized(cfg config.NonPersonalizedConfig, n int, timestamp time.
 			"feedback": []data.Feedback{},
 		}))
 		if err != nil {
-			return nil, err
+			return nil, status.Errorf(codes.InvalidArgument, "invalid filter expression: %v", err)
 		}
 		if filterFunc.Node().Type().Kind() != reflect.Bool {
-			return nil, errors.New("filter function must return bool")
+			return nil, status.Error(codes.InvalidArgument, "filter function must return bool")
 		}
 	}
 	// Initialize heap

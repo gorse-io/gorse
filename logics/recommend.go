@@ -403,9 +403,12 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 
 func (r *Recommender) recommendExternal(name string) RecommenderFunc {
 	return func(ctx context.Context) ([]cache.Score, string, error) {
-		externalConfig, _ := lo.Find(r.config.External, func(cfg config.ExternalConfig) bool {
+		externalConfig, found := lo.Find(r.config.External, func(cfg config.ExternalConfig) bool {
 			return cfg.Name == name
 		})
+		if !found {
+			return nil, "", status.Errorf(codes.NotFound, "external recommender %s not found", name)
+		}
 
 		if len(r.categories) > 0 {
 			// external recommenders do not support categories
@@ -418,6 +421,10 @@ func (r *Recommender) recommendExternal(name string) RecommenderFunc {
 		}
 		defer external.Close()
 		items, err := external.Pull(r.userId)
+		// The script is configured by the server, not supplied by the API caller.
+		if status.Code(err) == codes.InvalidArgument {
+			return nil, "", status.Errorf(codes.Internal, "external recommender %s: %v", name, err)
+		}
 		if err != nil {
 			return nil, "", errors.WithStack(err)
 		}

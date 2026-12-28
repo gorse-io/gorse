@@ -24,6 +24,8 @@ import (
 
 	"github.com/gorse-io/gorse/config"
 	"github.com/stretchr/testify/assert"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"modernc.org/quickjs"
 )
 
@@ -116,7 +118,7 @@ func TestException(t *testing.T) {
 	defer external.Close()
 
 	_, err = external.Pull("1")
-	assert.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 }
 
 func TestPanic(t *testing.T) {
@@ -128,5 +130,17 @@ func TestPanic(t *testing.T) {
 	defer external.Close()
 
 	_, err = external.Pull("1")
-	assert.Error(t, err)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
+func TestExternalFetchFailure(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	server.Close()
+	external, err := NewExternal(config.ExternalConfig{Script: `fetch("` + server.URL + `").body`})
+	if !assert.NoError(t, err) {
+		return
+	}
+	defer external.Close()
+	_, err = external.Pull("1")
+	assert.Equal(t, codes.Unavailable, status.Code(err))
 }

@@ -18,16 +18,23 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gorse-io/gorse/config"
-	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"modernc.org/quickjs"
 )
 
 const fetchTimeout = 30 * time.Second
+
+var (
+	fetchHeaderName    = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+	fetchHeaderControl = regexp.MustCompile(`[\x00-\x08\x0a-\x1f\x7f]`)
+)
 
 type External struct {
 	vm     *quickjs.VM
@@ -39,7 +46,7 @@ type External struct {
 func NewExternal(cfg config.ExternalConfig) (*External, error) {
 	vm, err := quickjs.NewVM()
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, status.Errorf(codes.Internal, "external script setup failed: %v", err)
 	}
 
 	// Register fetch function
@@ -50,7 +57,7 @@ func NewExternal(cfg config.ExternalConfig) (*External, error) {
 		name:   cfg.Name,
 	}
 	if err = vm.RegisterFunc("fetch", external.fetch, false); err != nil {
-		return nil, errors.WithStack(err)
+		return nil, status.Errorf(codes.Internal, "external script setup failed: %v", err)
 	}
 
 	return external, nil
@@ -63,42 +70,40 @@ func (e *External) Close() error {
 func (e *External) Pull(userId string) (res []string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			var ok bool
-			err, ok = r.(error)
-			if !ok {
-				err = errors.Errorf("%v", r)
+			if cause, ok := r.(error); ok && status.Code(cause) != codes.Unknown {
+				err = cause
+			} else {
+				err = status.Errorf(codes.Internal, "external script failed: %v", r)
 			}
 		}
 	}()
 
 	userIdKey, err := e.vm.NewAtom("user_id")
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, status.Errorf(codes.Internal, "external script setup failed: %v", err)
 	}
 	err = e.vm.GlobalObject().SetProperty(userIdKey, userId)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, status.Errorf(codes.Internal, "external script setup failed: %v", err)
 	}
 	result, err := e.vm.Eval(e.script, quickjs.EvalGlobal)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, status.Error(codes.InvalidArgument, "external script evaluation failed")
 	}
+	var raw string
 	switch v := result.(type) {
 	case string:
-		var items []string
-		if err := json.Unmarshal([]byte(v), &items); err != nil {
-			return nil, errors.WithStack(err)
-		}
-		return items, nil
+		raw = v
 	case *quickjs.Object:
-		var items []string
-		if err := json.Unmarshal([]byte(v.String()), &items); err != nil {
-			return nil, errors.WithStack(err)
-		}
-		return items, nil
+		raw = v.String()
 	default:
-		return nil, errors.New("script must return string or object")
+		return nil, status.Error(codes.InvalidArgument, "script must return string or object")
 	}
+	var items []string
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "script must return a JSON array of item IDs")
+	}
+	return items, nil
 }
 
 func (e *External) fetch(args ...quickjs.Value) quickjs.Value {
@@ -113,24 +118,24 @@ func (e *External) fetch(args ...quickjs.Value) quickjs.Value {
 		case *quickjs.Object:
 			req = args[0]
 		default:
-			panic("fetch requires first argument to be string or object")
+			panic(status.Error(codes.InvalidArgument, "fetch requires first argument to be string or object"))
 		}
 	} else if len(args) == 2 {
 		if _, ok := lo.Must(args[0].Any()).(string); !ok {
-			panic("fetch requires first argument to be string")
+			panic(status.Error(codes.InvalidArgument, "fetch requires first argument to be string"))
 		}
 		if _, ok := lo.Must(args[1].Any()).(*quickjs.Object); !ok {
-			panic("fetch requires second argument to be object")
+			panic(status.Error(codes.InvalidArgument, "fetch requires second argument to be object"))
 		}
 		url = lo.Must(args[0].Any()).(string)
 		req = args[1]
 	} else {
-		panic("fetch requires 1 or 2 arguments")
+		panic(status.Error(codes.InvalidArgument, "fetch requires 1 or 2 arguments"))
 	}
 	r := e.parseRequest(url, req)
 	resp, err := e.client.Do(r)
 	if err != nil {
-		panic(err)
+		panic(status.Errorf(codes.Unavailable, "external fetch failed: %v", err))
 	}
 	defer resp.Body.Close()
 	return e.newResponse(resp)
@@ -139,41 +144,43 @@ func (e *External) fetch(args ...quickjs.Value) quickjs.Value {
 // parseRequest parse Fetch API Request.
 func (e *External) parseRequest(url string, req quickjs.Value) *http.Request {
 	method := "GET"
-	headers := make(map[string]string)
+	var headers map[string]any
 	body := ""
 	if !req.IsUndefined() {
-		// Request.method
-		methodKey := lo.Must(e.vm.NewAtom("method"))
-		methodValue := lo.Must(req.GetPropertyValue(methodKey))
-		if !methodValue.IsUndefined() {
-			method = lo.Must(methodValue.Any()).(string)
+		stringOption := func(name, fallback string) string {
+			value := lo.Must(req.GetPropertyValue(lo.Must(e.vm.NewAtom(name))))
+			if value.IsUndefined() {
+				return fallback
+			}
+			s, ok := lo.Must(value.Any()).(string)
+			if !ok {
+				panic(status.Errorf(codes.InvalidArgument, "fetch %s must be a string", name))
+			}
+			return s
 		}
+		method = stringOption("method", method)
 		// Request.headers
 		headersKey := lo.Must(e.vm.NewAtom("headers"))
 		headersValue := lo.Must(req.GetPropertyValue(headersKey))
 		if !headersValue.IsUndefined() {
-			if headersObj, ok := lo.Must(headersValue.Any()).(*quickjs.Object); ok {
-				if err := json.Unmarshal([]byte(headersObj.String()), &headers); err != nil {
-					panic(err)
-				}
+			headersObj, ok := lo.Must(headersValue.Any()).(*quickjs.Object)
+			if !ok || json.Unmarshal([]byte(headersObj.String()), &headers) != nil || headers == nil {
+				panic(status.Error(codes.InvalidArgument, "invalid fetch headers"))
 			}
 		}
-		// Request.url
-		urlKey := lo.Must(e.vm.NewAtom("url"))
-		urlValue := lo.Must(req.GetPropertyValue(urlKey))
-		if !urlValue.IsUndefined() {
-			url = lo.Must(urlValue.Any()).(string)
-		}
-		// Request.body
-		bodyKey := lo.Must(e.vm.NewAtom("body"))
-		bodyValue := lo.Must(req.GetPropertyValue(bodyKey))
-		if !bodyValue.IsUndefined() {
-			body = lo.Must(bodyValue.Any()).(string)
-		}
+		url = stringOption("url", url)
+		body = stringOption("body", body)
 	}
 
-	r := lo.Must(http.NewRequest(method, url, strings.NewReader(body)))
-	for key, value := range headers {
+	r, err := http.NewRequest(method, url, strings.NewReader(body))
+	if err != nil || method == "" || (r.URL.Scheme != "http" && r.URL.Scheme != "https") || r.URL.Hostname() == "" {
+		panic(status.Error(codes.InvalidArgument, "invalid fetch request"))
+	}
+	for key, raw := range headers {
+		value, ok := raw.(string)
+		if !ok || !fetchHeaderName.MatchString(key) || fetchHeaderControl.MatchString(value) {
+			panic(status.Error(codes.InvalidArgument, "invalid fetch headers"))
+		}
 		r.Header.Add(key, value)
 	}
 	return r
