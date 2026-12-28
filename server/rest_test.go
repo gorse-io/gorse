@@ -2669,6 +2669,14 @@ func TestServer(t *testing.T) {
 	suite.Run(t, new(ServerTestSuite))
 }
 
+func TestInvalidRequestParameters(t *testing.T) {
+	request := restful.NewRequest(httptest.NewRequest(http.MethodGet, "/?write-back-delay=bad", nil))
+	_, err := ParseDuration(request, "write-back-delay")
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	_, err = (Feedback{Timestamp: "not-a-timestamp"}).ToDataFeedback()
+	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+}
+
 func TestWriteError(t *testing.T) {
 	for _, tt := range []struct {
 		err     error

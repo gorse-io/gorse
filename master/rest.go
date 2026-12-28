@@ -406,7 +406,7 @@ func (m *Master) login(response http.ResponseWriter, request *http.Request) {
 			log.Logger().Info("POST /login", zap.Int("status_code", http.StatusFound))
 		}
 	default:
-		server.BadRequest(restful.NewResponse(response), errors.New("unsupported method"))
+		server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, "unsupported method"))
 	}
 }
 
@@ -538,7 +538,7 @@ func formatConfig(configMap map[string]any) map[string]any {
 func (m *Master) postConfig(request *restful.Request, response *restful.Response) {
 	var newConfigMap map[string]any
 	if err := request.ReadEntity(&newConfigMap); err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	var newConfig config.Config
@@ -554,7 +554,7 @@ func (m *Master) postConfig(request *restful.Request, response *restful.Response
 		return
 	}
 	if err = decoder.Decode(newConfigMap); err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	m.ConfigMutex.RLock()
@@ -566,7 +566,7 @@ func (m *Master) postConfig(request *restful.Request, response *restful.Response
 	m.ConfigMutex.RUnlock()
 	configForValidation.Recommend = newConfig.Recommend
 	if err = configForValidation.Validate(); err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	recommendConfigBytes, err := json.Marshal(newConfig.Recommend)
@@ -778,7 +778,7 @@ func (m *Master) getTimeseries(request *restful.Request, response *restful.Respo
 	}
 	begin, err := dateparse.ParseAny(beginStr)
 	if err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// get end time
@@ -788,7 +788,7 @@ func (m *Master) getTimeseries(request *restful.Request, response *restful.Respo
 	}
 	end, err := dateparse.ParseAny(endStr)
 	if err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// get duration
@@ -798,7 +798,7 @@ func (m *Master) getTimeseries(request *restful.Request, response *restful.Respo
 	}
 	duration, err := time.ParseDuration(durationStr)
 	if err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// get time series data
@@ -960,7 +960,7 @@ func (m *Master) getUserFeedback(request *restful.Request, response *restful.Res
 	if feedbackType != "" {
 		feedbackTypeExpressions = make([]expression.FeedbackTypeExpression, 1)
 		if err := feedbackTypeExpressions[0].FromString(feedbackType); err != nil {
-			server.BadRequest(response, fmt.Errorf("invalid feedback type `%s`: %w", feedbackType, err))
+			server.WriteError(response, status.Errorf(codes.InvalidArgument, "invalid feedback type `%s`: %v", feedbackType, err))
 			return
 		}
 	} else {
@@ -1213,14 +1213,14 @@ func (m *Master) getUserToUser(request *restful.Request, response *restful.Respo
 func (m *Master) getExternal(request *restful.Request, response *restful.Response) {
 	scriptBase64 := request.QueryParameter("script")
 	if scriptBase64 == "" {
-		server.BadRequest(response, fmt.Errorf("script is required"))
+		server.WriteError(response, status.Error(codes.InvalidArgument, "script is required"))
 		return
 	}
 	userId := request.QueryParameter("user-id")
 
 	scriptBytes, err := base64.StdEncoding.DecodeString(scriptBase64)
 	if err != nil {
-		server.BadRequest(response, fmt.Errorf("invalid script encoding: %w", err))
+		server.WriteError(response, status.Errorf(codes.InvalidArgument, "invalid script encoding: %v", err))
 		return
 	}
 
@@ -1252,34 +1252,34 @@ func (m *Master) getRankerPrompt(request *restful.Request, response *restful.Res
 	queryTplBase64 := request.QueryParameter("query-template")
 	documentTplBase64 := request.QueryParameter("document-template")
 	if queryTplBase64 == "" || documentTplBase64 == "" {
-		server.BadRequest(response, fmt.Errorf("query-template and document-template are required"))
+		server.WriteError(response, status.Error(codes.InvalidArgument, "query-template and document-template are required"))
 		return
 	}
 	userId := request.QueryParameter("user-id")
 	if userId == "" {
-		server.BadRequest(response, fmt.Errorf("user-id is required"))
+		server.WriteError(response, status.Error(codes.InvalidArgument, "user-id is required"))
 		return
 	}
 
 	queryTplBytes, err := base64.StdEncoding.DecodeString(queryTplBase64)
 	if err != nil {
-		server.BadRequest(response, fmt.Errorf("invalid query-template encoding: %w", err))
+		server.WriteError(response, status.Errorf(codes.InvalidArgument, "invalid query-template encoding: %v", err))
 		return
 	}
 	queryTpl, err := gonja.FromString(string(queryTplBytes))
 	if err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 
 	documentTplBytes, err := base64.StdEncoding.DecodeString(documentTplBase64)
 	if err != nil {
-		server.BadRequest(response, fmt.Errorf("invalid document-template encoding: %w", err))
+		server.WriteError(response, status.Errorf(codes.InvalidArgument, "invalid document-template encoding: %v", err))
 		return
 	}
 	documentTpl, err := gonja.FromString(string(documentTplBytes))
 	if err != nil {
-		server.BadRequest(response, err)
+		server.WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 
@@ -1397,7 +1397,7 @@ func (m *Master) importExportUsers(response http.ResponseWriter, request *http.R
 		// open file
 		file, _, err := request.FormFile("file")
 		if err != nil {
-			server.BadRequest(restful.NewResponse(response), err)
+			server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 			return
 		}
 		defer file.Close()
@@ -1413,13 +1413,13 @@ func (m *Master) importExportUsers(response http.ResponseWriter, request *http.R
 				if errors.Is(err, io.EOF) {
 					break
 				}
-				server.BadRequest(restful.NewResponse(response), err)
+				server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 				return
 			}
 			// validate user id
 			if err = util.ValidateId(user.UserId); err != nil {
-				server.BadRequest(restful.NewResponse(response),
-					fmt.Errorf("invalid user id `%v` at line %d (%s)", user.UserId, lineCount, err.Error()))
+				server.WriteError(restful.NewResponse(response),
+					status.Errorf(codes.InvalidArgument, "invalid user id `%v` at line %d (%s)", user.UserId, lineCount, err.Error()))
 				return
 			}
 			users = append(users, user)
@@ -1495,7 +1495,7 @@ func (m *Master) importExportItems(response http.ResponseWriter, request *http.R
 		// open file
 		file, _, err := request.FormFile("file")
 		if err != nil {
-			server.BadRequest(restful.NewResponse(response), err)
+			server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 			return
 		}
 		defer file.Close()
@@ -1511,20 +1511,20 @@ func (m *Master) importExportItems(response http.ResponseWriter, request *http.R
 				if errors.Is(err, io.EOF) {
 					break
 				}
-				server.BadRequest(restful.NewResponse(response), err)
+				server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 				return
 			}
 			// validate item id
 			if err = util.ValidateId(item.ItemId); err != nil {
-				server.BadRequest(restful.NewResponse(response),
-					fmt.Errorf("invalid item id `%v` at line %d (%s)", item.ItemId, lineCount, err.Error()))
+				server.WriteError(restful.NewResponse(response),
+					status.Errorf(codes.InvalidArgument, "invalid item id `%v` at line %d (%s)", item.ItemId, lineCount, err.Error()))
 				return
 			}
 			// validate categories
 			for _, category := range item.Categories {
 				if err = util.ValidateId(category); err != nil {
-					server.BadRequest(restful.NewResponse(response),
-						fmt.Errorf("invalid category `%v` at line %d (%s)", category, lineCount, err.Error()))
+					server.WriteError(restful.NewResponse(response),
+						status.Errorf(codes.InvalidArgument, "invalid category `%v` at line %d (%s)", category, lineCount, err.Error()))
 					return
 				}
 			}
@@ -1533,8 +1533,8 @@ func (m *Master) importExportItems(response http.ResponseWriter, request *http.R
 			if item.Timestamp != "" {
 				timestamp, err = dateparse.ParseAny(item.Timestamp)
 				if err != nil {
-					server.BadRequest(restful.NewResponse(response),
-						fmt.Errorf("failed to parse datetime `%v` at line %v", item.Timestamp, lineCount))
+					server.WriteError(restful.NewResponse(response),
+						status.Errorf(codes.InvalidArgument, "failed to parse datetime `%v` at line %v", item.Timestamp, lineCount))
 					return
 				}
 			}
@@ -1613,7 +1613,7 @@ func (m *Master) importExportFeedback(response http.ResponseWriter, request *htt
 		// open file
 		file, _, err := request.FormFile("file")
 		if err != nil {
-			server.BadRequest(restful.NewResponse(response), err)
+			server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 			return
 		}
 		defer file.Close()
@@ -1629,25 +1629,25 @@ func (m *Master) importExportFeedback(response http.ResponseWriter, request *htt
 				if errors.Is(err, io.EOF) {
 					break
 				}
-				server.BadRequest(restful.NewResponse(response), err)
+				server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 				return
 			}
 			// validate feedback type
 			if err = util.ValidateId(feedback.FeedbackType); err != nil {
-				server.BadRequest(restful.NewResponse(response),
-					fmt.Errorf("invalid feedback type `%v` at line %d (%s)", feedback.FeedbackType, lineCount, err.Error()))
+				server.WriteError(restful.NewResponse(response),
+					status.Errorf(codes.InvalidArgument, "invalid feedback type `%v` at line %d (%s)", feedback.FeedbackType, lineCount, err.Error()))
 				return
 			}
 			// validate user id
 			if err = util.ValidateId(feedback.UserId); err != nil {
-				server.BadRequest(restful.NewResponse(response),
-					fmt.Errorf("invalid user id `%v` at line %d (%s)", feedback.UserId, lineCount, err.Error()))
+				server.WriteError(restful.NewResponse(response),
+					status.Errorf(codes.InvalidArgument, "invalid user id `%v` at line %d (%s)", feedback.UserId, lineCount, err.Error()))
 				return
 			}
 			// validate item id
 			if err = util.ValidateId(feedback.ItemId); err != nil {
-				server.BadRequest(restful.NewResponse(response),
-					fmt.Errorf("invalid item id `%v` at line %d (%s)", feedback.ItemId, lineCount, err.Error()))
+				server.WriteError(restful.NewResponse(response),
+					status.Errorf(codes.InvalidArgument, "invalid item id `%v` at line %d (%s)", feedback.ItemId, lineCount, err.Error()))
 				return
 			}
 			// parse timestamp
@@ -1655,8 +1655,8 @@ func (m *Master) importExportFeedback(response http.ResponseWriter, request *htt
 			if feedback.Timestamp != "" {
 				timestamp, err = dateparse.ParseAny(feedback.Timestamp)
 				if err != nil {
-					server.BadRequest(restful.NewResponse(response),
-						fmt.Errorf("failed to parse datetime `%v` at line %d", feedback.Timestamp, lineCount))
+					server.WriteError(restful.NewResponse(response),
+						status.Errorf(codes.InvalidArgument, "failed to parse datetime `%v` at line %d", feedback.Timestamp, lineCount))
 					return
 				}
 			}
@@ -1734,7 +1734,7 @@ func (m *Master) purge(response http.ResponseWriter, request *http.Request) {
 	}
 	// check list
 	if err := request.ParseForm(); err != nil {
-		server.BadRequest(restful.NewResponse(response), err)
+		server.WriteError(restful.NewResponse(response), status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	checkedList := strings.Split(request.Form.Get("check_list"), ",")

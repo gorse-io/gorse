@@ -662,7 +662,11 @@ func ParseDuration(request *restful.Request, name string) (time.Duration, error)
 	if valueString == "" {
 		return 0, nil
 	}
-	return time.ParseDuration(valueString)
+	duration, err := time.ParseDuration(valueString)
+	if err != nil {
+		return 0, status.Errorf(codes.InvalidArgument, "invalid %s parameter", name)
+	}
+	return duration, nil
 }
 
 func (s *RestServer) SearchDocuments(collection, subset string, categories []string,
@@ -1029,7 +1033,7 @@ func (s *RestServer) getRecommend(request *restful.Request, response *restful.Re
 	writeBackFeedback := request.QueryParameter("write-back-type")
 	writeBackDelay, err := ParseDuration(request, "write-back-delay")
 	if err != nil {
-		BadRequest(response, err)
+		WriteError(response, err)
 		return
 	}
 	// online recommendation
@@ -1089,7 +1093,7 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 	// parse arguments
 	var feedbacks []Feedback
 	if err := request.ReadEntity(&feedbacks); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	n, err := ParseInt(request, "n", s.Config.Server.DefaultN)
@@ -1115,7 +1119,7 @@ func (s *RestServer) sessionRecommend(request *restful.Request, response *restfu
 	for _, event := range feedbacks {
 		feedback, err := event.ToDataFeedback()
 		if err != nil {
-			BadRequest(response, err)
+			WriteError(response, err)
 			return
 		}
 		excludeSet.Add(feedback.ItemId)
@@ -1294,7 +1298,7 @@ func (s *RestServer) insertUser(request *restful.Request, response *restful.Resp
 	temp := data.User{}
 	// get userInfo from request and put into temp
 	if err := request.ReadEntity(&temp); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// validate labels
@@ -1333,14 +1337,14 @@ func (s *RestServer) modifyUser(request *restful.Request, response *restful.Resp
 	var mergeLabels bool
 	if values := request.QueryParameters("mergeLabels"); len(values) > 0 {
 		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
-			BadRequest(response, errors.New("mergeLabels must be true or false"))
+			WriteError(response, status.Error(codes.InvalidArgument, "mergeLabels must be true or false"))
 			return
 		}
 		mergeLabels = values[0] == "true"
 	}
 	var patch data.UserPatch
 	if err := request.ReadEntity(&patch); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// validate labels
@@ -1393,7 +1397,7 @@ func (s *RestServer) insertUsers(request *restful.Request, response *restful.Res
 	var temp []data.User
 	// get param from request and put into temp
 	if err := request.ReadEntity(&temp); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// validate labels
@@ -1478,7 +1482,7 @@ func (s *RestServer) getTypedFeedbackByUser(request *restful.Request, response *
 	feedbackType := request.PathParameter("feedback-type")
 	var feednackTypeExpr expression.FeedbackTypeExpression
 	if err := feednackTypeExpr.FromString(feedbackType); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	userId := request.PathParameter("user-id")
@@ -1545,7 +1549,7 @@ func (s *RestServer) batchInsertItems(ctx context.Context, response *restful.Res
 		var err error
 		if item.Timestamp != "" {
 			if timestamp, err = dateparse.ParseAny(item.Timestamp); err != nil {
-				BadRequest(response, err)
+				WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 				return
 			}
 		}
@@ -1608,7 +1612,7 @@ func (s *RestServer) insertItems(request *restful.Request, response *restful.Res
 	}
 	var items []Item
 	if err := request.ReadEntity(&items); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// validate labels
@@ -1630,7 +1634,7 @@ func (s *RestServer) insertItem(request *restful.Request, response *restful.Resp
 	var item Item
 	var err error
 	if err = request.ReadEntity(&item); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// validate labels
@@ -1650,14 +1654,14 @@ func (s *RestServer) modifyItem(request *restful.Request, response *restful.Resp
 	var mergeLabels bool
 	if values := request.QueryParameters("mergeLabels"); len(values) > 0 {
 		if len(values) != 1 || (values[0] != "true" && values[0] != "false") {
-			BadRequest(response, errors.New("mergeLabels must be true or false"))
+			WriteError(response, status.Error(codes.InvalidArgument, "mergeLabels must be true or false"))
 			return
 		}
 		mergeLabels = values[0] == "true"
 	}
 	var patch data.ItemPatch
 	if err := request.ReadEntity(&patch); err != nil {
-		BadRequest(response, err)
+		WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 		return
 	}
 	// validate labels
@@ -1744,11 +1748,11 @@ func (s *RestServer) getItems(request *restful.Request, response *restful.Respon
 func (s *RestServer) searchEmbedding(ctx context.Context, response *restful.Response, query, index string, n int) {
 	indexConfig := s.Config.Recommend.GetItemToItemConfig(index)
 	if indexConfig == nil {
-		BadRequest(response, errors.Errorf("item search index %s not found", index))
+		WriteError(response, status.Errorf(codes.InvalidArgument, "item search index %s not found", index))
 		return
 	}
 	if indexConfig.Type != "embedding" {
-		BadRequest(response, errors.Errorf("item search index %s must be an embedding item-to-item recommender", index))
+		WriteError(response, status.Errorf(codes.InvalidArgument, "item search index %s must be an embedding item-to-item recommender", index))
 		return
 	}
 	if n <= 0 {
@@ -1797,7 +1801,7 @@ func (s *RestServer) searchEmbedding(ctx context.Context, response *restful.Resp
 
 func (s *RestServer) searchFullText(ctx context.Context, response *restful.Response, query string, n int) {
 	if len(s.Config.Recommend.Search.Columns) == 0 {
-		BadRequest(response, errors.New("item search is not supported because [recommend.search].columns is empty"))
+		WriteError(response, status.Error(codes.InvalidArgument, "item search is not supported because [recommend.search].columns is empty"))
 		return
 	}
 	scoredItems, err := s.DataClient.SearchItems(ctx, query, n)
@@ -1927,7 +1931,7 @@ func (f Feedback) ToDataFeedback() (data.Feedback, error) {
 		var err error
 		feedback.Timestamp, err = dateparse.ParseAny(f.Timestamp)
 		if err != nil {
-			return data.Feedback{}, err
+			return data.Feedback{}, status.Error(codes.InvalidArgument, "invalid feedback timestamp")
 		}
 	}
 	return feedback, nil
@@ -1942,7 +1946,7 @@ func (s *RestServer) insertFeedback(overwrite bool) func(request *restful.Reques
 		// add ratings
 		var feedbackLiterTime []Feedback
 		if err := request.ReadEntity(&feedbackLiterTime); err != nil {
-			BadRequest(response, err)
+			WriteError(response, status.Error(codes.InvalidArgument, err.Error()))
 			return
 		}
 		// parse datetime
@@ -1955,7 +1959,7 @@ func (s *RestServer) insertFeedback(overwrite bool) func(request *restful.Reques
 			items.Add(feedbackLiterTime[i].ItemId)
 			feedback[i], err = feedbackLiterTime[i].ToDataFeedback()
 			if err != nil {
-				BadRequest(response, err)
+				WriteError(response, err)
 				return
 			}
 			if err = data.ValidateLabels(feedback[i].Labels); err != nil {
@@ -2155,45 +2159,37 @@ func (s *RestServer) checkLive(_ *restful.Request, response *restful.Response) {
 	Ok(response, healthStatus)
 }
 
-// BadRequest reports a request parsing or validation error.
-func BadRequest(response *restful.Response, err error) {
-	Error(response, http.StatusBadRequest, err)
-}
-
-func httpStatusCode(code codes.Code) int {
-	switch code {
-	case codes.InvalidArgument, codes.FailedPrecondition, codes.OutOfRange:
-		return http.StatusBadRequest
-	case codes.Unauthenticated:
-		return http.StatusUnauthorized
-	case codes.PermissionDenied:
-		return http.StatusForbidden
-	case codes.NotFound:
-		return http.StatusNotFound
-	case codes.AlreadyExists, codes.Aborted:
-		return http.StatusConflict
-	case codes.ResourceExhausted:
-		return http.StatusTooManyRequests
-	case codes.Canceled:
-		return 499 // Client Closed Request
-	case codes.Unimplemented:
-		return http.StatusNotImplemented
-	case codes.Unavailable:
-		return http.StatusServiceUnavailable
-	case codes.DeadlineExceeded:
-		return http.StatusGatewayTimeout
-	default:
-		return http.StatusInternalServerError
-	}
-}
-
 // WriteError translates domain errors without exposing internal failures.
 func WriteError(response *restful.Response, err error) {
 	s, ok := status.FromError(err)
 	if !ok {
 		s = status.FromContextError(err)
 	}
-	code := httpStatusCode(s.Code())
+	var code int
+	switch s.Code() {
+	case codes.InvalidArgument, codes.FailedPrecondition, codes.OutOfRange:
+		code = http.StatusBadRequest
+	case codes.Unauthenticated:
+		code = http.StatusUnauthorized
+	case codes.PermissionDenied:
+		code = http.StatusForbidden
+	case codes.NotFound:
+		code = http.StatusNotFound
+	case codes.AlreadyExists, codes.Aborted:
+		code = http.StatusConflict
+	case codes.ResourceExhausted:
+		code = http.StatusTooManyRequests
+	case codes.Canceled:
+		code = 499 // Client Closed Request
+	case codes.Unimplemented:
+		code = http.StatusNotImplemented
+	case codes.Unavailable:
+		code = http.StatusServiceUnavailable
+	case codes.DeadlineExceeded:
+		code = http.StatusGatewayTimeout
+	default:
+		code = http.StatusInternalServerError
+	}
 	if code >= 500 {
 		log.ResponseLogger(response).Error("request failed", zap.Error(err))
 		Error(response, code, errors.New(http.StatusText(code)))
