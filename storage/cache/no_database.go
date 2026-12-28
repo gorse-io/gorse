@@ -18,72 +18,76 @@ import (
 	"context"
 	"time"
 
-	"github.com/gorse-io/gorse/storage"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+// ErrNoDatabase is returned by unconfigured storage clients.
+var ErrNoDatabase = status.Error(codes.Unavailable, "database not assigned")
 
 // NoDatabase means no database used for cache.
 type NoDatabase struct{}
 
-// Close method of NoDatabase returns storage.ErrNoDatabase.
+// Close method of NoDatabase returns ErrNoDatabase.
 func (NoDatabase) Close() error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) Ping() error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
-// Init method of NoDatabase returns storage.ErrNoDatabase.
+// Init method of NoDatabase returns ErrNoDatabase.
 func (NoDatabase) Init() error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) Scan(_ func(string) error) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) Purge() error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) Set(_ context.Context, _ ...Value) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
-// Get method of NoDatabase returns storage.ErrNoDatabase.
+// Get method of NoDatabase returns ErrNoDatabase.
 func (NoDatabase) Get(_ context.Context, _ string) *ReturnValue {
-	return &ReturnValue{err: storage.ErrNoDatabase, exists: false}
+	return &ReturnValue{err: ErrNoDatabase, exists: false}
 }
 
-// Delete method of NoDatabase returns storage.ErrNoDatabase.
+// Delete method of NoDatabase returns ErrNoDatabase.
 func (NoDatabase) Delete(_ context.Context, _ string) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) AddScores(_ context.Context, _, _ string, _ []Score) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) SearchScores(_ context.Context, _, _ string, _ []string, _, _ int) ([]Score, error) {
-	return nil, storage.ErrNoDatabase
+	return nil, ErrNoDatabase
 }
 
 func (NoDatabase) UpdateScores(context.Context, []string, *string, string, ScorePatch) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) DeleteScores(_ context.Context, _ []string, _ ScoreCondition) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) ScanScores(context.Context, func(collection, id, subset string, timestamp time.Time) error) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) AddTimeSeriesPoints(_ context.Context, _ []TimeSeriesPoint) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 
 func (NoDatabase) GetTimeSeriesPoints(_ context.Context, _ string, _, _ time.Time, _ time.Duration) ([]TimeSeriesPoint, error) {
-	return nil, storage.ErrNoDatabase
+	return nil, ErrNoDatabase
 }

@@ -29,7 +29,6 @@ import (
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
@@ -2643,8 +2642,8 @@ func (suite *ServerTestSuite) TestHealth() {
 		Status(http.StatusOK).
 		Body(suite.marshal(HealthStatus{
 			Ready:               false,
-			DataStoreError:      storage.ErrNoDatabase,
-			CacheStoreError:     storage.ErrNoDatabase,
+			DataStoreError:      data.ErrNoDatabase,
+			CacheStoreError:     cache.ErrNoDatabase,
 			DataStoreConnected:  false,
 			CacheStoreConnected: false,
 		})).
@@ -2656,8 +2655,8 @@ func (suite *ServerTestSuite) TestHealth() {
 		Status(http.StatusServiceUnavailable).
 		Body(suite.marshal(HealthStatus{
 			Ready:               false,
-			DataStoreError:      storage.ErrNoDatabase,
-			CacheStoreError:     storage.ErrNoDatabase,
+			DataStoreError:      data.ErrNoDatabase,
+			CacheStoreError:     cache.ErrNoDatabase,
 			DataStoreConnected:  false,
 			CacheStoreConnected: false,
 		})).
