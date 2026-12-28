@@ -17,7 +17,6 @@ package logics
 import (
 	"container/heap"
 	"context"
-	"fmt"
 	"math"
 	"sort"
 	"sync"
@@ -25,10 +24,11 @@ import (
 
 	mapset "github.com/deckarep/golang-set/v2"
 	"github.com/gorse-io/gorse/common/log"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -127,7 +127,7 @@ func (w *VectorWriter) Clean() error {
 		}
 		return errors.WithStack(w.client.Optimize(w.ctx, w.collection))
 	}
-	if err := w.client.DeleteVectors(w.ctx, w.collection, w.scanTime); errors.Is(err, storage.ErrNotFound) {
+	if err := w.client.DeleteVectors(w.ctx, w.collection, w.scanTime); status.Code(err) == codes.NotFound {
 		return nil
 	} else if err != nil {
 		return errors.WithStack(err)
@@ -140,10 +140,10 @@ func (w *VectorWriter) ensureCollectionLocked() error {
 		return nil
 	}
 	if w.client == nil {
-		return fmt.Errorf("vector database %w", storage.ErrNoDatabase)
+		return status.Error(codes.Unavailable, "vector database not assigned")
 	}
 	info, err := w.client.DescribeCollection(w.ctx, w.collection)
-	if errors.Is(err, storage.ErrNotFound) {
+	if status.Code(err) == codes.NotFound {
 		info = nil
 	} else if err != nil {
 		return errors.WithStack(err)
@@ -154,7 +154,7 @@ func (w *VectorWriter) ensureCollectionLocked() error {
 			zap.String("collection", w.collection),
 			zap.Int("dimension", dimension),
 			zap.Int("distance", int(w.distance)))
-		if err = w.client.DeleteCollection(w.ctx, w.collection); err != nil && !errors.Is(err, storage.ErrNotFound) {
+		if err = w.client.DeleteCollection(w.ctx, w.collection); err != nil && status.Code(err) != codes.NotFound {
 			return errors.WithStack(err)
 		}
 		info = nil

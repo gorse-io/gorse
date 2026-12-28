@@ -32,6 +32,8 @@ import (
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
 	"github.com/milvus-io/milvus/pkg/v2/util/merr"
 	"github.com/pkg/errors"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -111,7 +113,7 @@ func (db *Milvus) Close() error {
 func (db *Milvus) ListCollections(ctx context.Context) ([]string, error) {
 	collections, err := db.client.ListCollections(ctx, milvusclient.NewListCollectionOption())
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, backendError(err)
 	}
 	return collections, nil
 }
@@ -120,10 +122,10 @@ func (db *Milvus) DescribeCollection(ctx context.Context, name string) (*Collect
 	return db.metadata.LoadOrStore(ctx, name, func(ctx context.Context) (*CollectionInfo, error) {
 		collection, err := db.client.DescribeCollection(ctx, milvusclient.NewDescribeCollectionOption(name))
 		if errors.Is(err, merr.ErrCollectionNotFound) {
-			return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+			return nil, status.Errorf(codes.NotFound, "collection %s not found", name)
 		}
 		if err != nil {
-			return nil, errors.WithStack(err)
+			return nil, backendError(err)
 		}
 		dimension, err := milvusVectorDimension(collection)
 		if err != nil {
@@ -131,7 +133,7 @@ func (db *Milvus) DescribeCollection(ctx context.Context, name string) (*Collect
 		}
 		idx, err := db.client.DescribeIndex(ctx, milvusclient.NewDescribeIndexOption(name, milvusVectorField))
 		if err != nil {
-			return nil, errors.WithStack(err)
+			return nil, backendError(err)
 		}
 		params := idx.Params()
 		var distance Distance
@@ -143,7 +145,7 @@ func (db *Milvus) DescribeCollection(ctx context.Context, name string) (*Collect
 		case entity.IP:
 			distance = Dot
 		default:
-			return nil, fmt.Errorf("distance method %s %w", metricType, storage.ErrNotSupported)
+			return nil, status.Errorf(codes.Unimplemented, "distance method %s not supported", metricType)
 		}
 		config := VectorConfig{}
 		switch index.IndexType(params[index.IndexTypeKey]) {
@@ -178,10 +180,10 @@ func (db *Milvus) DescribeCollection(ctx context.Context, name string) (*Collect
 func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int, distance Distance, config VectorConfig) error {
 	if dimensions == 0 {
 		if distance != Dot {
-			return fmt.Errorf("distance method for sparse vector %w", storage.ErrNotSupported)
+			return status.Error(codes.Unimplemented, "distance method for sparse vector not supported")
 		}
 		if config != (VectorConfig{}) {
-			return fmt.Errorf("quantization for sparse vector %w", storage.ErrNotSupported)
+			return status.Error(codes.Unimplemented, "quantization for sparse vector not supported")
 		}
 	}
 
@@ -198,7 +200,7 @@ func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int
 
 	err := db.client.CreateCollection(ctx, milvusclient.NewCreateCollectionOption(name, schema).WithShardNum(entity.DefaultShardNumber))
 	if err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 
 	// Create index
@@ -211,7 +213,7 @@ func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int
 	case Dot:
 		metricType = entity.IP
 	default:
-		return fmt.Errorf("distance method %w", storage.ErrNotSupported)
+		return status.Error(codes.Unimplemented, "distance method not supported")
 	}
 
 	var idx index.Index
@@ -225,27 +227,27 @@ func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int
 	}
 	indexTask, err := db.client.CreateIndex(ctx, milvusclient.NewCreateIndexOption(name, milvusVectorField, idx).WithIndexName(milvusVectorField))
 	if err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 	if err = indexTask.Await(ctx); err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 
 	indexTask, err = db.client.CreateIndex(ctx, milvusclient.NewCreateIndexOption(name, milvusTimestampField, index.NewSortedIndex()).WithIndexName(milvusTimestampField))
 	if err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 	if err = indexTask.Await(ctx); err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 
 	// Load collection
 	loadTask, err := db.client.LoadCollection(ctx, milvusclient.NewLoadCollectionOption(name))
 	if err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 	if err := loadTask.Await(ctx); err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 	if config.Bits == 0 {
 		switch config.Type {
@@ -266,7 +268,7 @@ func (db *Milvus) AddCollection(ctx context.Context, name string, dimensions int
 
 func milvusVectorDimension(collection *entity.Collection) (int, error) {
 	if collection == nil || collection.Schema == nil {
-		return 0, fmt.Errorf("collection schema: %w", storage.ErrNotFound)
+		return 0, status.Error(codes.NotFound, "collection schema not found")
 	}
 	for _, field := range collection.Schema.Fields {
 		if field.Name == milvusVectorField {
@@ -280,20 +282,20 @@ func milvusVectorDimension(collection *entity.Collection) (int, error) {
 			return dimension, nil
 		}
 	}
-	return 0, fmt.Errorf("vector field: %w", storage.ErrNotFound)
+	return 0, status.Error(codes.NotFound, "vector field not found")
 }
 
 func (db *Milvus) DeleteCollection(ctx context.Context, name string) error {
 	exists, err := db.client.HasCollection(ctx, milvusclient.NewHasCollectionOption(name))
 	if err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 	if !exists {
 		db.metadata.Delete(name)
-		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+		return status.Errorf(codes.NotFound, "collection %s not found", name)
 	}
 	if err := db.client.DropCollection(ctx, milvusclient.NewDropCollectionOption(name)); err != nil {
-		return errors.WithStack(err)
+		return backendError(err)
 	}
 	db.metadata.Delete(name)
 	return nil
@@ -304,7 +306,7 @@ func (db *Milvus) CountVectors(ctx context.Context, collection string) (int64, e
 		WithOutputFields("count(*)").
 		WithConsistencyLevel(entity.ClStrong))
 	if err != nil {
-		return 0, errors.WithStack(err)
+		return 0, backendError(err)
 	}
 	countCol, ok := result.GetColumn("count(*)").(*column.ColumnInt64)
 	if !ok {
@@ -355,7 +357,7 @@ func (db *Milvus) AddVectors(ctx context.Context, collection string, vectors []V
 	}
 
 	_, err := db.client.Upsert(ctx, milvusclient.NewColumnBasedInsertOption(collection, idCol, categoriesCol, hiddenCol, timestampCol, vectorCol))
-	return errors.WithStack(err)
+	return backendError(err)
 }
 
 func (db *Milvus) GetVectors(ctx context.Context, collection string, ids []string) ([]Vector, error) {
@@ -367,7 +369,7 @@ func (db *Milvus) GetVectors(ctx context.Context, collection string, ids []strin
 		WithOutputFields(milvusIdField, milvusCategoriesField, milvusHiddenField, milvusTimestampField, milvusVectorField).
 		WithConsistencyLevel(entity.ClStrong))
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, backendError(err)
 	}
 	return milvusVectors(collection, ids, result)
 }
@@ -441,7 +443,7 @@ func milvusVectors(collection string, ids []string, result milvusclient.ResultSe
 
 func (db *Milvus) DeleteVectors(ctx context.Context, collection string, timestamp time.Time) error {
 	_, err := db.client.Delete(ctx, milvusclient.NewDeleteOption(collection).WithExpr(fmt.Sprintf("%s < %d", milvusTimestampField, timestamp.UnixMilli())))
-	return errors.WithStack(err)
+	return backendError(err)
 }
 
 func (db *Milvus) QueryVectors(ctx context.Context, collection string, q Vector, categories []string, topK int) ([]ScoredVector, error) {
@@ -482,13 +484,13 @@ func (db *Milvus) QueryVectors(ctx context.Context, collection string, q Vector,
 	}
 	results, err := db.client.Search(ctx, searchOption)
 	if err != nil {
-		return nil, errors.WithStack(err)
+		return nil, backendError(err)
 	}
 
 	var vectors []ScoredVector
 	for _, result := range results {
 		if result.Err != nil {
-			return nil, errors.WithStack(result.Err)
+			return nil, backendError(result.Err)
 		}
 
 		var idCol *column.ColumnVarChar
@@ -554,7 +556,7 @@ func milvusIndex(metricType entity.MetricType, dimensions int, config VectorConf
 		return index.NewHNSWIndex(metricType, 16, 200), nil
 	case QuantizationRQ:
 		if config.Bits != 0 {
-			return nil, fmt.Errorf("RQ quantization bits %d for Milvus %w", config.Bits, storage.ErrNotSupported)
+			return nil, status.Errorf(codes.Unimplemented, "RQ quantization bits %d for Milvus not supported", config.Bits)
 		}
 		return index.NewIvfRabitQIndex(metricType, defaultMilvusIVFNList), nil
 	case QuantizationPQ:
@@ -563,20 +565,20 @@ func milvusIndex(metricType entity.MetricType, dimensions int, config VectorConf
 			bits = defaultMilvusPQBits
 		}
 		if bits <= 0 || dimensions <= 0 || dimensions*bits%defaultMilvusPQBits != 0 {
-			return nil, fmt.Errorf("PQ quantization bits %d for Milvus %w", config.Bits, storage.ErrNotSupported)
+			return nil, status.Errorf(codes.Unimplemented, "PQ quantization bits %d for Milvus not supported", config.Bits)
 		}
 		m := dimensions * bits / defaultMilvusPQBits
 		if m <= 0 || m > dimensions || dimensions%m != 0 {
-			return nil, fmt.Errorf("PQ quantization bits %d for Milvus %w", config.Bits, storage.ErrNotSupported)
+			return nil, status.Errorf(codes.Unimplemented, "PQ quantization bits %d for Milvus not supported", config.Bits)
 		}
 		return index.NewIvfPQIndex(metricType, defaultMilvusIVFNList, m, defaultMilvusPQBits), nil
 	case QuantizationSQ:
 		if config.Bits != 0 && config.Bits != 8 {
-			return nil, fmt.Errorf("SQ quantization bits %d for Milvus %w", config.Bits, storage.ErrNotSupported)
+			return nil, status.Errorf(codes.Unimplemented, "SQ quantization bits %d for Milvus not supported", config.Bits)
 		}
 		return index.NewIvfSQ8Index(metricType, defaultMilvusIVFNList), nil
 	default:
-		return nil, fmt.Errorf("quantization type %s for Milvus %w", config.Type, storage.ErrNotSupported)
+		return nil, status.Errorf(codes.Unimplemented, "quantization type %s for Milvus not supported", config.Type)
 	}
 }
 

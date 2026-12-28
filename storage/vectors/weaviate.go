@@ -16,7 +16,6 @@ package vectors
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"net/http"
 	"net/url"
@@ -35,6 +34,8 @@ import (
 	"github.com/weaviate/weaviate-go-client/v5/weaviate/graphql"
 	"github.com/weaviate/weaviate/entities/models"
 	"github.com/weaviate/weaviate/entities/schema"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -126,7 +127,7 @@ func (db *Weaviate) DescribeCollection(ctx context.Context, name string) (*Colle
 		if err != nil {
 			var clientErr *fault.WeaviateClientError
 			if errors.As(err, &clientErr) && clientErr.StatusCode == http.StatusNotFound {
-				return nil, fmt.Errorf("collection %s: %w", className, storage.ErrNotFound)
+				return nil, status.Errorf(codes.NotFound, "collection %s not found", className)
 			}
 			return nil, errors.WithStack(err)
 		}
@@ -143,7 +144,7 @@ func (db *Weaviate) DescribeCollection(ctx context.Context, name string) (*Colle
 		case "dot":
 			distance = Dot
 		default:
-			return nil, fmt.Errorf("distance method %s %w", distanceValue, storage.ErrNotSupported)
+			return nil, status.Errorf(codes.Unimplemented, "distance method %s not supported", distanceValue)
 		}
 		config, err := weaviateVectorConfig(vectorIndexConfig)
 		if err != nil {
@@ -167,7 +168,7 @@ func (db *Weaviate) AddCollection(ctx context.Context, name string, dimensions i
 	case Dot:
 		weaviateDistance = "dot"
 	default:
-		return fmt.Errorf("distance method %w", storage.ErrNotSupported)
+		return status.Error(codes.Unimplemented, "distance method not supported")
 	}
 
 	// Build VectorIndexConfig.
@@ -220,7 +221,7 @@ func weaviateApplyQuantization(vectorIndexConfig map[string]any, config VectorCo
 			"enabled": true,
 		}
 		if config.Bits != 0 {
-			return fmt.Errorf("quantization bits for SQ %w", storage.ErrNotSupported)
+			return status.Error(codes.Unimplemented, "quantization bits for SQ not supported")
 		}
 		return nil
 	case QuantizationPQ:
@@ -228,7 +229,7 @@ func weaviateApplyQuantization(vectorIndexConfig map[string]any, config VectorCo
 			"enabled": true,
 		}
 		if config.Bits != 0 {
-			return fmt.Errorf("quantization bits for PQ %w", storage.ErrNotSupported)
+			return status.Error(codes.Unimplemented, "quantization bits for PQ not supported")
 		}
 		return nil
 	case QuantizationRQ:
@@ -241,7 +242,7 @@ func weaviateApplyQuantization(vectorIndexConfig map[string]any, config VectorCo
 		vectorIndexConfig["rq"] = rq
 		return nil
 	default:
-		return fmt.Errorf("quantization type %s for Weaviate %w", config.Type, storage.ErrNotSupported)
+		return status.Errorf(codes.Unimplemented, "quantization type %s for Weaviate not supported", config.Type)
 	}
 }
 
@@ -268,7 +269,7 @@ func (db *Weaviate) DeleteCollection(ctx context.Context, name string) error {
 		return errors.WithStack(err)
 	}
 	if !exists {
-		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+		return status.Errorf(codes.NotFound, "collection %s not found", name)
 	}
 	if err = db.client.Schema().ClassDeleter().WithClassName(className).Do(ctx); err != nil {
 		return errors.WithStack(err)

@@ -27,13 +27,14 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type ItemToItemOptions struct {
@@ -56,7 +57,7 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 	var query vectors.Vector
 	if itemToItemConfig.Type == "embedding" {
 		item, err := dataClient.GetItem(ctx, itemId)
-		if errors.Is(err, storage.ErrNotFound) {
+		if status.Code(err) == codes.NotFound {
 			return nil, nil
 		}
 		if err != nil {
@@ -117,7 +118,7 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 	}), expr.AsFloat64())
 	if err != nil {
 		if strictScore {
-			return nil, err
+			return nil, status.Error(codes.InvalidArgument, "invalid score expression")
 		}
 		log.Logger().Error("failed to compile item-to-item score", zap.Error(err))
 		return scores, nil
@@ -139,7 +140,7 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
 		if err != nil {
 			if strictScore {
-				return nil, err
+				return nil, status.Error(codes.InvalidArgument, "invalid score expression")
 			}
 			log.Logger().Error("failed to evaluate item-to-item score", zap.String("item_id", score.Id), zap.Error(err))
 			return scores, nil

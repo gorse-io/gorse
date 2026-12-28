@@ -16,13 +16,10 @@ package vectors
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"time"
 
 	"github.com/gorse-io/gorse/protocol"
-	"github.com/gorse-io/gorse/storage"
-	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -61,9 +58,6 @@ func (p *ProxyServer) ListCollections(ctx context.Context, _ *protocol.ListColle
 func (p *ProxyServer) DescribeCollection(ctx context.Context, request *protocol.DescribeCollectionRequest) (*protocol.DescribeCollectionResponse, error) {
 	info, err := p.database.DescribeCollection(ctx, request.GetName())
 	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return nil, status.Error(codes.NotFound, err.Error())
-		}
 		return nil, err
 	}
 	distance, err := distanceToProtoDistance(info.Distance)
@@ -223,9 +217,6 @@ func (p ProxyClient) ListCollections(ctx context.Context) ([]string, error) {
 func (p ProxyClient) DescribeCollection(ctx context.Context, name string) (*CollectionInfo, error) {
 	resp, err := p.VectorStoreClient.DescribeCollection(ctx, &protocol.DescribeCollectionRequest{Name: name})
 	if err != nil {
-		if status.Code(err) == codes.NotFound {
-			return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
-		}
 		return nil, err
 	}
 	distance, err := protoDistanceToDistance(resp.GetDistance())
@@ -363,7 +354,7 @@ func distanceToProtoDistance(distance Distance) (protocol.Distance, error) {
 	case Dot:
 		return protocol.Distance_Dot, nil
 	default:
-		return protocol.Distance_Unknown, fmt.Errorf("distance method %w", storage.ErrNotSupported)
+		return protocol.Distance_Unknown, status.Error(codes.Unimplemented, "distance method not supported")
 	}
 }
 
@@ -376,7 +367,7 @@ func protoDistanceToDistance(distance protocol.Distance) (Distance, error) {
 	case protocol.Distance_Dot:
 		return Dot, nil
 	default:
-		return Cosine, fmt.Errorf("distance method %w", storage.ErrNotSupported)
+		return Cosine, status.Error(codes.Unimplemented, "distance method not supported")
 	}
 }
 

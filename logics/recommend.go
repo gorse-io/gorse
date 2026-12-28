@@ -16,7 +16,6 @@ package logics
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
@@ -27,12 +26,13 @@ import (
 	"github.com/gorse-io/gorse/common/util"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/protocol"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -211,7 +211,7 @@ func (r *Recommender) parse(fullname string) (RecommenderFunc, error) {
 		name := after
 		return r.recommendExternal(name), nil
 	} else {
-		return nil, errors.Errorf("unknown recommender: %s", fullname)
+		return nil, status.Errorf(codes.NotFound, "unknown recommender: %s", fullname)
 	}
 }
 
@@ -308,7 +308,7 @@ func (r *Recommender) recommendItemToItem(name string) RecommenderFunc {
 	return func(ctx context.Context) ([]cache.Score, string, error) {
 		itemToItemConfig := r.config.GetItemToItemConfig(name)
 		if itemToItemConfig == nil {
-			return nil, "", fmt.Errorf("item-to-item recommender %s %w", name, storage.ErrNotFound)
+			return nil, "", status.Errorf(codes.NotFound, "item-to-item recommender %s not found", name)
 		}
 		userFeedback, err := r.getPositiveFeedback(ctx)
 		if err != nil {
@@ -343,7 +343,7 @@ func (r *Recommender) recommendUserToUser(name string) RecommenderFunc {
 	return func(ctx context.Context) ([]cache.Score, string, error) {
 		userToUserConfig := r.config.GetUserToUserConfig(name)
 		if userToUserConfig == nil {
-			return nil, "", fmt.Errorf("user-to-user recommender %s %w", name, storage.ErrNotFound)
+			return nil, "", status.Errorf(codes.NotFound, "user-to-user recommender %s not found", name)
 		}
 		scores := make(map[string]float64)
 		// load similar users

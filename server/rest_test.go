@@ -14,6 +14,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -36,6 +37,8 @@ import (
 	"github.com/steinfletcher/apitest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const apiKey = "test_api_key"
@@ -555,6 +558,16 @@ func (suite *ServerTestSuite) TestUsers() {
 		Expect(t).
 		Status(http.StatusBadRequest).
 		End()
+}
+
+func (suite *ServerTestSuite) TestRequestErrors() {
+	for _, path := range []string{"/api/items", "/api/users", "/api/feedback"} {
+		apitest.New().Handler(suite.handler).Get(path).Query("cursor", "!!!").Header("X-API-Key", apiKey).Expect(suite.T()).Status(http.StatusBadRequest).End()
+	}
+	apitest.New().Handler(suite.handler).Get("/api/items").Query("n", "-1").Header("X-API-Key", apiKey).Expect(suite.T()).Status(http.StatusBadRequest).End()
+	const category = "/api/item/missing/category/test"
+	apitest.New().Handler(suite.handler).Put(category).Header("X-API-Key", apiKey).Expect(suite.T()).Status(http.StatusNotFound).End()
+	apitest.New().Handler(suite.handler).Delete(category).Header("X-API-Key", apiKey).Expect(suite.T()).Status(http.StatusNotFound).End()
 }
 
 func (suite *ServerTestSuite) TestItems() {
@@ -2654,4 +2667,25 @@ func (suite *ServerTestSuite) TestHealth() {
 
 func TestServer(t *testing.T) {
 	suite.Run(t, new(ServerTestSuite))
+}
+
+func TestWriteError(t *testing.T) {
+	for _, tt := range []struct {
+		err     error
+		code    int
+		message string
+	}{
+		{status.Error(codes.InvalidArgument, "invalid cursor"), 400, "invalid cursor"},
+		{fmt.Errorf("wrapped: %w", status.Error(codes.AlreadyExists, "duplicate")), 409, "duplicate"},
+		{context.Canceled, 499, "context canceled"},
+		{fmt.Errorf("wrapped: %w", context.DeadlineExceeded), 504, "Gateway Timeout"},
+		{status.Error(codes.Unavailable, "private"), 503, "Service Unavailable"},
+		{fmt.Errorf("private"), 500, "Internal Server Error"},
+	} {
+		recorder := httptest.NewRecorder()
+		WriteError(restful.NewResponse(recorder), tt.err)
+		assert.Equal(t, tt.code, recorder.Code)
+		assert.Contains(t, recorder.Body.String(), tt.message)
+		assert.NotContains(t, recorder.Body.String(), "private")
+	}
 }

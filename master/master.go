@@ -54,6 +54,8 @@ import (
 	"go.uber.org/zap"
 	"golang.org/x/oauth2"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const configReloadDebounce = time.Second
@@ -161,7 +163,7 @@ func NewMaster(cfg *config.Config, cacheFolder string, standalone bool, configPa
 
 func (m *Master) applyRecommendOverride(cfg *config.Config) error {
 	metaStr, err := m.metaStore.Get(meta.RECOMMEND_CONFIG)
-	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+	if err != nil && status.Code(err) != codes.NotFound {
 		return errors.WithStack(err)
 	}
 	if metaStr == nil {
@@ -329,7 +331,7 @@ func (m *Master) Serve() {
 
 	// load collective filtering model meta
 	metaStr, err := m.metaStore.Get(meta.COLLABORATIVE_FILTERING_MODEL)
-	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+	if err != nil && status.Code(err) != codes.NotFound {
 		log.Logger().Error("failed to load collaborative filtering meta", zap.Error(err))
 	} else if metaStr != nil {
 		if err = m.collaborativeFilteringMeta.FromJSON(*metaStr); err != nil {
@@ -344,7 +346,7 @@ func (m *Master) Serve() {
 
 	// load click-through rate model
 	metaStr, err = m.metaStore.Get(meta.CLICK_THROUGH_RATE_MODEL)
-	if err != nil && !errors.Is(err, storage.ErrNotFound) {
+	if err != nil && status.Code(err) != codes.NotFound {
 		log.Logger().Error("failed to load click-through rate meta", zap.Error(err))
 	} else if metaStr != nil {
 		if err = m.clickThroughRateMeta.FromJSON(*metaStr); err != nil {

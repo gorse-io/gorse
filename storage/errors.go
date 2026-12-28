@@ -14,12 +14,10 @@
 
 package storage
 
-import "github.com/pkg/errors"
-
-var (
-	ErrNotFound        = errors.New("not found")
-	ErrNoDatabase      = errors.New("database not assigned")
-	ErrInvalidArgument = errors.New("invalid argument")
-	ErrNotSupported    = errors.New("not supported")
-	ErrAlreadyExists   = errors.New("already exists")
+import (
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+// ErrNoDatabase is returned by unconfigured storage clients.
+var ErrNoDatabase = status.Error(codes.Unavailable, "database not assigned")

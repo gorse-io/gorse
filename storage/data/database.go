@@ -28,6 +28,8 @@ import (
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // ValidateLabels checks if labels are valid. Labels are valid if consists of:
@@ -47,17 +49,17 @@ func ValidateLabels(o any) error {
 		case string:
 			for _, val := range labels {
 				if _, ok := val.(string); !ok {
-					return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
+					return status.Errorf(codes.InvalidArgument, "unsupported labels: %v", jsonutil.MustMarshal(labels))
 				}
 			}
 		case float64:
 			for _, val := range labels {
 				if _, ok := val.(float64); !ok {
-					return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
+					return status.Errorf(codes.InvalidArgument, "unsupported labels: %v", jsonutil.MustMarshal(labels))
 				}
 			}
 		default:
-			return errors.Errorf("unsupported labels: %v", jsonutil.MustMarshal(labels))
+			return status.Errorf(codes.InvalidArgument, "unsupported labels: %v", jsonutil.MustMarshal(labels))
 		}
 		return nil
 	case map[string]any:
@@ -70,7 +72,7 @@ func ValidateLabels(o any) error {
 	case string, float64:
 		return nil
 	default:
-		return errors.Errorf("unsupported type in labels: %v", reflect.TypeOf(labels))
+		return status.Errorf(codes.InvalidArgument, "unsupported type in labels: %v", reflect.TypeOf(labels))
 	}
 }
 

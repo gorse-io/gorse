@@ -16,7 +16,6 @@ package cache
 
 import (
 	"context"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,6 +25,8 @@ import (
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -233,7 +234,7 @@ type ScoreCondition struct {
 
 func (condition *ScoreCondition) Check() error {
 	if condition.Id == nil && condition.Before == nil && condition.Subset == nil {
-		return fmt.Errorf("document condition: %w", storage.ErrInvalidArgument)
+		return status.Error(codes.InvalidArgument, "document condition invalid argument")
 	}
 	return nil
 }

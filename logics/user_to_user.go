@@ -26,12 +26,13 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type UserToUserOptions struct {
@@ -54,7 +55,7 @@ func QueryUserToUser(ctx context.Context, dataClient data.Database, vectorClient
 	var query vectors.Vector
 	if userToUserConfig.Type == "embedding" {
 		user, err := dataClient.GetUser(ctx, userId)
-		if errors.Is(err, storage.ErrNotFound) {
+		if status.Code(err) == codes.NotFound {
 			return nil, nil
 		}
 		if err != nil {

@@ -174,15 +174,15 @@ func (p ProxyClient) Close() error {
 }
 
 func (p ProxyClient) Init() error {
-	return errors.Errorf("init is not allowed in proxy client")
+	return status.Error(codes.Unimplemented, "init is not allowed in proxy client")
 }
 
 func (p ProxyClient) Scan(_ func(string) error) error {
-	return errors.Errorf("scan is not allowed in proxy client")
+	return status.Error(codes.Unimplemented, "scan is not allowed in proxy client")
 }
 
 func (p ProxyClient) Purge() error {
-	return errors.Errorf("purge is not allowed in proxy client")
+	return status.Error(codes.Unimplemented, "purge is not allowed in proxy client")
 }
 
 func (p ProxyClient) Set(ctx context.Context, values ...Value) error {
