@@ -291,7 +291,8 @@ func (suite *baseTestSuite) TestDocument() {
 
 	// delete nothing
 	err = suite.DeleteScores(ctx, []string{"a"}, ScoreCondition{})
-	suite.Equal(codes.InvalidArgument, status.Code(err))
+	suite.Require().Equal(codes.Internal, status.Code(err))
+	suite.Equal("invalid document condition", status.Convert(err).Message())
 	// delete by value
 	err = suite.DeleteScores(ctx, []string{"a"}, ScoreCondition{Id: new("5")})
 	suite.NoError(err)

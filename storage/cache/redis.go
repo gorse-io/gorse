@@ -386,7 +386,7 @@ func (r *Redis) UpdateScores(ctx context.Context, collections []string, subset *
 
 func (r *Redis) DeleteScores(ctx context.Context, collections []string, condition ScoreCondition) error {
 	if err := condition.Check(); err != nil {
-		return errors.WithStack(err)
+		return err
 	}
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "@collection:{ %s }", escape(strings.Join(collections, " | ")))

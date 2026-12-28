@@ -234,7 +234,7 @@ type ScoreCondition struct {
 
 func (condition *ScoreCondition) Check() error {
 	if condition.Id == nil && condition.Before == nil && condition.Subset == nil {
-		return status.Error(codes.InvalidArgument, "document condition invalid argument")
+		return status.Error(codes.Internal, "invalid document condition")
 	}
 	return nil
 }

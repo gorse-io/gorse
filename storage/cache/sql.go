@@ -436,7 +436,7 @@ func (db *SQLDatabase) UpdateScores(ctx context.Context, collections []string, s
 
 func (db *SQLDatabase) DeleteScores(ctx context.Context, collections []string, condition ScoreCondition) error {
 	if err := condition.Check(); err != nil {
-		return errors.WithStack(err)
+		return err
 	}
 	var builder strings.Builder
 	builder.WriteString("collection in (?)")

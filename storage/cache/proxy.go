@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/gorse-io/gorse/protocol"
-	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -261,7 +260,7 @@ func (p ProxyClient) SearchScores(ctx context.Context, collection, subset string
 
 func (p ProxyClient) DeleteScores(ctx context.Context, collection []string, condition ScoreCondition) error {
 	if err := condition.Check(); err != nil {
-		return errors.WithStack(err)
+		return err
 	}
 	var before *timestamppb.Timestamp
 	if condition.Before != nil {
