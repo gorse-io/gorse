@@ -668,7 +668,7 @@ LBB9_1:
 LBB9_2:
 	RET
 
-TEXT ·vdot(SB), $8-28
+TEXT ·vdot(SB), $0-28
 	MOV  a+0(FP), A0
 	MOV  b+8(FP), A1
 	MOV  n+16(FP), A2
@@ -709,7 +709,7 @@ LBB10_4:
 	MOVF FA0, result+24(FP)
 	RET
 
-TEXT ·veuclidean(SB), $8-28
+TEXT ·veuclidean(SB), $0-28
 	MOV  a+0(FP), A0
 	MOV  b+8(FP), A1
 	MOV  n+16(FP), A2
@@ -755,54 +755,54 @@ LBB11_4:
 	RET
 
 TEXT ·vmm(SB), $0-80
-	MOVB transA+0(FP), A0
-	MOVB transB+1(FP), A1
-	MOV  m+8(FP), A2
-	MOV  n+16(FP), A3
-	MOV  k+24(FP), A4
-	MOV  a+32(FP), A5
-	MOV  lda+40(FP), A6
-	MOV  b+48(FP), A7
-	MOV  ldb+56(FP), T0
-	ADDI -24, SP, SP
-	MOV  T0, 0(SP)
-	ADDI 24, SP, SP
-	MOV  c+64(FP), T0
-	ADDI -24, SP, SP
-	MOV  T0, 8(SP)
-	ADDI 24, SP, SP
-	MOV  ldc+72(FP), T0
-	ADDI -24, SP, SP
-	MOV  T0, 16(SP)
-	WORD $0xf7010113       // addi	sp, sp, -144
-	WORD $0x08113423       // sd	ra, 136(sp)                     # 8-byte Folded Spill
-	WORD $0x08813023       // sd	s0, 128(sp)                     # 8-byte Folded Spill
-	WORD $0x06913c23       // sd	s1, 120(sp)                     # 8-byte Folded Spill
-	WORD $0x07213823       // sd	s2, 112(sp)                     # 8-byte Folded Spill
-	WORD $0x07313423       // sd	s3, 104(sp)                     # 8-byte Folded Spill
-	WORD $0x07413023       // sd	s4, 96(sp)                      # 8-byte Folded Spill
-	WORD $0x05513c23       // sd	s5, 88(sp)                      # 8-byte Folded Spill
-	WORD $0x05613823       // sd	s6, 80(sp)                      # 8-byte Folded Spill
-	WORD $0x05713423       // sd	s7, 72(sp)                      # 8-byte Folded Spill
-	WORD $0x05813023       // sd	s8, 64(sp)                      # 8-byte Folded Spill
-	WORD $0x03913c23       // sd	s9, 56(sp)                      # 8-byte Folded Spill
-	WORD $0x03a13823       // sd	s10, 48(sp)                     # 8-byte Folded Spill
-	WORD $0x00080c93       // mv	s9, a6
-	WORD $0x00078c13       // mv	s8, a5
-	WORD $0x00070313       // mv	t1, a4
-	WORD $0x00060d13       // mv	s10, a2
-	WORD $0x0a013603       // ld	a2, 160(sp)
-	WORD $0x09813083       // ld	ra, 152(sp)
-	WORD $0x09013283       // ld	t0, 144(sp)
-	WORD $0x00f13823       // sd	a5, 16(sp)                      # 8-byte Folded Spill
-	WORD $0x03013423       // sd	a6, 40(sp)                      # 8-byte Folded Spill
-	BNEZ A0, LBB12_4
-	BNEZ A1, LBB12_4
-	WORD $0x00400513       // li	a0, 4
-	WORD $0x00513423       // sd	t0, 8(sp)                       # 8-byte Folded Spill
-	BGE  S10, A0, LBB12_36
-	WORD $0x00000513       // li	a0, 0
-	JMP  LBB12_49
+	MOVBU transA+0(FP), A0
+	MOVBU transB+1(FP), A1
+	MOV   m+8(FP), A2
+	MOV   n+16(FP), A3
+	MOV   k+24(FP), A4
+	MOV   a+32(FP), A5
+	MOV   lda+40(FP), A6
+	MOV   b+48(FP), A7
+	MOV   ldb+56(FP), T0
+	ADDI  -32, SP, SP
+	MOV   T0, 0(SP)
+	ADDI  32, SP, SP
+	MOV   c+64(FP), T0
+	ADDI  -32, SP, SP
+	MOV   T0, 8(SP)
+	ADDI  32, SP, SP
+	MOV   ldc+72(FP), T0
+	ADDI  -32, SP, SP
+	MOV   T0, 16(SP)
+	WORD  $0xf7010113       // addi	sp, sp, -144
+	WORD  $0x08113423       // sd	ra, 136(sp)                     # 8-byte Folded Spill
+	WORD  $0x08813023       // sd	s0, 128(sp)                     # 8-byte Folded Spill
+	WORD  $0x06913c23       // sd	s1, 120(sp)                     # 8-byte Folded Spill
+	WORD  $0x07213823       // sd	s2, 112(sp)                     # 8-byte Folded Spill
+	WORD  $0x07313423       // sd	s3, 104(sp)                     # 8-byte Folded Spill
+	WORD  $0x07413023       // sd	s4, 96(sp)                      # 8-byte Folded Spill
+	WORD  $0x05513c23       // sd	s5, 88(sp)                      # 8-byte Folded Spill
+	WORD  $0x05613823       // sd	s6, 80(sp)                      # 8-byte Folded Spill
+	WORD  $0x05713423       // sd	s7, 72(sp)                      # 8-byte Folded Spill
+	WORD  $0x05813023       // sd	s8, 64(sp)                      # 8-byte Folded Spill
+	WORD  $0x03913c23       // sd	s9, 56(sp)                      # 8-byte Folded Spill
+	WORD  $0x03a13823       // sd	s10, 48(sp)                     # 8-byte Folded Spill
+	WORD  $0x00080c93       // mv	s9, a6
+	WORD  $0x00078c13       // mv	s8, a5
+	WORD  $0x00070313       // mv	t1, a4
+	WORD  $0x00060d13       // mv	s10, a2
+	WORD  $0x0a013603       // ld	a2, 160(sp)
+	WORD  $0x09813083       // ld	ra, 152(sp)
+	WORD  $0x09013283       // ld	t0, 144(sp)
+	WORD  $0x00f13823       // sd	a5, 16(sp)                      # 8-byte Folded Spill
+	WORD  $0x03013423       // sd	a6, 40(sp)                      # 8-byte Folded Spill
+	BNEZ  A0, LBB12_4
+	BNEZ  A1, LBB12_4
+	WORD  $0x00400513       // li	a0, 4
+	WORD  $0x00513423       // sd	t0, 8(sp)                       # 8-byte Folded Spill
+	BGE   S10, A0, LBB12_36
+	WORD  $0x00000513       // li	a0, 0
+	JMP   LBB12_49
 
 LBB12_4:
 	WORD $0x00154713   // xori	a4, a0, 1
@@ -1395,5 +1395,5 @@ LBB12_84:
 	WORD $0x03813c83 // ld	s9, 56(sp)                      # 8-byte Folded Reload
 	WORD $0x03013d03 // ld	s10, 48(sp)                     # 8-byte Folded Reload
 	WORD $0x09010113 // addi	sp, sp, 144
-	ADDI 24, SP, SP
+	ADDI 32, SP, SP
 	RET
