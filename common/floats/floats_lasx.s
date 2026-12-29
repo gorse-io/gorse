@@ -567,7 +567,7 @@ LBB11_6:
 	WORD $0x02c08063 // addi.d	$sp, $sp, 32
 	RET
 
-TEXT ·lasx_dot(SB), $8-28
+TEXT ·lasx_dot(SB), $0-28
 	MOVV a+0(FP), R4
 	MOVV b+8(FP), R5
 	MOVV n+16(FP), R6
@@ -630,7 +630,7 @@ LBB12_5:
 	MOVF F0, result+24(FP)
 	RET
 
-TEXT ·lasx_euclidean(SB), $8-28
+TEXT ·lasx_euclidean(SB), $0-28
 	MOVV a+0(FP), R4
 	MOVV b+8(FP), R5
 	MOVV n+16(FP), R6
@@ -713,15 +713,15 @@ TEXT ·lasx_mm(SB), $0-80
 	MOVV  lda+40(FP), R10
 	MOVV  b+48(FP), R11
 	MOVV  ldb+56(FP), R12
-	ADDV  $-24, R3
+	ADDV  $-32, R3
 	MOVV  R12, (0)(R3)
-	ADDV  $24, R3
+	ADDV  $32, R3
 	MOVV  c+64(FP), R12
-	ADDV  $-24, R3
+	ADDV  $-32, R3
 	MOVV  R12, (8)(R3)
-	ADDV  $24, R3
+	ADDV  $32, R3
 	MOVV  ldc+72(FP), R12
-	ADDV  $-24, R3
+	ADDV  $-32, R3
 	MOVV  R12, (16)(R3)
 	WORD  $0x02fd0063       // addi.d	$sp, $sp, -192
 	WORD  $0x29c2e061       // st.d	$ra, $sp, 184                   # 8-byte Folded Spill
@@ -1454,5 +1454,5 @@ LBB14_105:
 	WORD $0x28c2c075 // ld.d	$fp, $sp, 176                   # 8-byte Folded Reload
 	WORD $0x28c2e061 // ld.d	$ra, $sp, 184                   # 8-byte Folded Reload
 	WORD $0x02c30063 // addi.d	$sp, $sp, 192
-	ADDV $24, R3
+	ADDV $32, R3
 	RET

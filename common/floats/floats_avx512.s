@@ -1126,7 +1126,7 @@ LBB9_14:
 	WORD $0xf8c5; BYTE $0x77 // vzeroupper
 	RET
 
-TEXT ·_mm512_dot(SB), $8-28
+TEXT ·_mm512_dot(SB), $0-28
 	MOVQ a+0(FP), DI
 	MOVQ b+8(FP), SI
 	MOVQ n+16(FP), DX
@@ -1283,7 +1283,7 @@ LBB10_21:
 	MOVSS X0, result+24(FP)
 	RET
 
-TEXT ·_mm512_euclidean(SB), $8-28
+TEXT ·_mm512_euclidean(SB), $0-28
 	MOVQ a+0(FP), DI
 	MOVQ b+8(FP), SI
 	MOVQ n+16(FP), DX
