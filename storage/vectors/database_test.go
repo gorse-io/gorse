@@ -21,9 +21,10 @@ import (
 
 	"github.com/gorse-io/gorse/common/floats"
 	"github.com/gorse-io/gorse/common/log"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const defaultVectorSize = 4
@@ -96,7 +97,7 @@ func (suite *vectorsTestSuite) TestCollections() {
 	suite.NoError(err)
 	// describe deleted collection
 	_, err = suite.DescribeCollection(ctx, "test")
-	suite.ErrorIs(err, storage.ErrNotFound)
+	suite.Equal(codes.NotFound, status.Code(err))
 	// list collections
 	collections, err = suite.ListCollections(ctx)
 	suite.NoError(err)
@@ -284,7 +285,7 @@ func (suite *vectorsTestSuite) TestSparse() {
 	err = suite.DeleteCollection(ctx, "test_sparse")
 	suite.Require().NoError(err)
 	_, err = suite.DescribeCollection(ctx, "test_sparse")
-	suite.ErrorIs(err, storage.ErrNotFound)
+	suite.Equal(codes.NotFound, status.Code(err))
 }
 
 func (suite *vectorsTestSuite) TestHidden() {
@@ -464,4 +465,10 @@ func (suite *vectorsTestSuite) testQuantization(quantization QuantizationType, b
 
 	err = suite.DeleteCollection(ctx, "test_quantization")
 	suite.NoError(err)
+}
+
+func TestBackendError(t *testing.T) {
+	assert.NoError(t, backendError(nil))
+	assert.Equal(t, codes.Internal, status.Code(backendError(status.Error(codes.Unauthenticated, "backend credentials"))))
+	assert.Equal(t, codes.Unavailable, status.Code(backendError(status.Error(codes.Unavailable, "offline"))))
 }

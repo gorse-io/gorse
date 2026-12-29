@@ -17,7 +17,6 @@ package data
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"time"
@@ -25,10 +24,10 @@ import (
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/protocol"
-	"github.com/gorse-io/gorse/storage"
-	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -117,7 +116,7 @@ func (p *ProxyServer) BatchInsertItems(ctx context.Context, in *protocol.BatchIn
 		var labels any
 		err := json.Unmarshal(item.Labels, &labels)
 		if err != nil {
-			return nil, err
+			return nil, status.Error(codes.InvalidArgument, "invalid labels")
 		}
 		items[i] = Item{
 			ItemId:     item.ItemId,
@@ -176,9 +175,6 @@ func (p *ProxyServer) DeleteItem(ctx context.Context, in *protocol.DeleteItemReq
 func (p *ProxyServer) GetItem(ctx context.Context, in *protocol.GetItemRequest) (*protocol.GetItemResponse, error) {
 	item, err := p.database.GetItem(ctx, in.ItemId)
 	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return &protocol.GetItemResponse{}, nil
-		}
 		return nil, err
 	}
 	labels, err := json.Marshal(item.Labels)
@@ -230,7 +226,7 @@ func (p *ProxyServer) ModifyItem(ctx context.Context, in *protocol.ModifyItemReq
 	if in.Patch.Labels != nil {
 		err := json.Unmarshal(in.Patch.Labels, &labels)
 		if err != nil {
-			return nil, err
+			return nil, status.Error(codes.InvalidArgument, "invalid labels")
 		}
 	}
 	var timestamp *time.Time
@@ -301,7 +297,7 @@ func (p *ProxyServer) BatchInsertUsers(ctx context.Context, in *protocol.BatchIn
 		var labels any
 		err := json.Unmarshal(user.Labels, &labels)
 		if err != nil {
-			return nil, err
+			return nil, status.Error(codes.InvalidArgument, "invalid labels")
 		}
 		users[i] = User{
 			UserId:  user.UserId,
@@ -321,9 +317,6 @@ func (p *ProxyServer) DeleteUser(ctx context.Context, in *protocol.DeleteUserReq
 func (p *ProxyServer) GetUser(ctx context.Context, in *protocol.GetUserRequest) (*protocol.GetUserResponse, error) {
 	user, err := p.database.GetUser(ctx, in.UserId)
 	if err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
-			return &protocol.GetUserResponse{}, nil
-		}
 		return nil, err
 	}
 	labels, err := json.Marshal(user.Labels)
@@ -345,7 +338,7 @@ func (p *ProxyServer) ModifyUser(ctx context.Context, in *protocol.ModifyUserReq
 	if in.Patch.Labels != nil {
 		err := json.Unmarshal(in.Patch.Labels, &labels)
 		if err != nil {
-			return nil, err
+			return nil, status.Error(codes.InvalidArgument, "invalid labels")
 		}
 	}
 	err := p.database.ModifyUser(ctx, in.UserId, UserPatch{
@@ -620,7 +613,7 @@ func NewProxyClient(conn *grpc.ClientConn) *ProxyClient {
 }
 
 func (p ProxyClient) Init() error {
-	return errors.Errorf("method Init is not allowed in ProxyClient")
+	return status.Error(codes.Unimplemented, "method Init is not allowed in ProxyClient")
 }
 
 func (p *ProxyClient) Reconcile(searchConfig config.SearchConfig) error {
@@ -642,7 +635,7 @@ func (p ProxyClient) Optimize() error {
 }
 
 func (p ProxyClient) Purge() error {
-	return errors.Errorf("method Purge is not allowed in ProxyClient")
+	return status.Error(codes.Unimplemented, "method Purge is not allowed in ProxyClient")
 }
 
 func (p ProxyClient) BatchInsertItems(ctx context.Context, items []Item) error {
@@ -710,7 +703,7 @@ func (p ProxyClient) GetItem(ctx context.Context, itemId string) (Item, error) {
 		return Item{}, err
 	}
 	if resp.Item == nil {
-		return Item{}, fmt.Errorf("item %s %w", itemId, storage.ErrNotFound)
+		return Item{}, status.Errorf(codes.NotFound, "item %s not found", itemId)
 	}
 	var labels any
 	if err = json.Unmarshal(resp.Item.Labels, &labels); err != nil {
@@ -884,7 +877,7 @@ func (p ProxyClient) GetUser(ctx context.Context, userId string) (User, error) {
 		return User{}, err
 	}
 	if resp.User == nil {
-		return User{}, fmt.Errorf("user %s %w", userId, storage.ErrNotFound)
+		return User{}, status.Errorf(codes.NotFound, "user %s not found", userId)
 	}
 	var labels any
 	if err = json.Unmarshal(resp.User.Labels, &labels); err != nil {

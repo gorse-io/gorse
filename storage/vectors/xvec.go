@@ -33,6 +33,8 @@ import (
 	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/xvec"
 	"github.com/pkg/errors"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -82,7 +84,7 @@ func (db *Xvec) Init() error {
 	}
 
 	if db.closed.Load() {
-		return errors.New("xvec database is closed")
+		return status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	hasCollections := false
 	db.collections.Range(func(_, _ any) bool {
@@ -116,7 +118,7 @@ func (db *Xvec) Init() error {
 	for _, entry := range entries {
 		if db.closed.Load() {
 			cleanup()
-			return errors.New("xvec database is closed")
+			return status.Error(codes.Unavailable, "xvec database is closed")
 		}
 		if !entry.IsDir() {
 			continue
@@ -141,7 +143,7 @@ func (db *Xvec) Init() error {
 	}
 	if db.closed.Load() {
 		cleanup()
-		return errors.New("xvec database is closed")
+		return status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	return nil
 }
@@ -176,7 +178,7 @@ func (db *Xvec) ListCollections(ctx context.Context) ([]string, error) {
 		return nil, errors.WithStack(err)
 	}
 	if db.closed.Load() {
-		return nil, errors.New("xvec database is closed")
+		return nil, status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	collections := make([]string, 0)
 	db.collections.Range(func(key, _ any) bool {
@@ -192,7 +194,7 @@ func (db *Xvec) DescribeCollection(ctx context.Context, name string) (*Collectio
 		return nil, errors.WithStack(err)
 	}
 	if db.closed.Load() {
-		return nil, errors.New("xvec database is closed")
+		return nil, status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	return db.metadata.LoadOrStore(ctx, name, func(context.Context) (*CollectionInfo, error) {
 		collection, err := db.collection(name)
@@ -210,7 +212,7 @@ func (db *Xvec) DescribeCollection(ctx context.Context, name string) (*Collectio
 		case xvec.FlatIndexParams:
 			metric = params.Metric
 		default:
-			return nil, errors.Errorf("xvec collection %s uses an unsupported vector index", name)
+			return nil, status.Errorf(codes.Unimplemented, "xvec collection %s uses an unsupported vector index", name)
 		}
 		distance, err := xvecDistance(metric)
 		if err != nil {
@@ -231,10 +233,10 @@ func (db *Xvec) AddCollection(ctx context.Context, name string, dimensions int, 
 	physicalName := db.tablePrefix + name
 
 	if db.closed.Load() {
-		return errors.New("xvec database is closed")
+		return status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	if _, found := db.collections.Load(name); found {
-		return fmt.Errorf("collection %s %w", name, storage.ErrAlreadyExists)
+		return status.Errorf(codes.AlreadyExists, "collection %s already exists", name)
 	}
 	collection, err := xvec.CreateAndOpen(ctx, filepath.Join(db.root, physicalName), schema, db.collectionOptions)
 	if err != nil {
@@ -242,13 +244,13 @@ func (db *Xvec) AddCollection(ctx context.Context, name string, dimensions int, 
 	}
 	if _, loaded := db.collections.LoadOrStore(name, collection); loaded {
 		_ = collection.Close()
-		return fmt.Errorf("collection %s %w", name, storage.ErrAlreadyExists)
+		return status.Errorf(codes.AlreadyExists, "collection %s already exists", name)
 	}
 	if db.closed.Load() {
 		if db.collections.CompareAndDelete(name, collection) {
 			_ = collection.Close()
 		}
-		return errors.New("xvec database is closed")
+		return status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	db.metadata.Store(name, &CollectionInfo{Name: name, Dimension: dimensions, Distance: distance, Type: QuantizationNone})
 	return nil
@@ -259,10 +261,10 @@ func (db *Xvec) collectionSchema(ctx context.Context, name string, dimensions in
 		return xvec.CollectionSchema{}, errors.WithStack(err)
 	}
 	if dimensions < 0 || uint64(dimensions) > uint64(math.MaxUint32) {
-		return xvec.CollectionSchema{}, errors.Errorf("invalid vector dimension %d", dimensions)
+		return xvec.CollectionSchema{}, status.Errorf(codes.InvalidArgument, "invalid vector dimension %d", dimensions)
 	}
 	if config.Type != QuantizationNone {
-		return xvec.CollectionSchema{}, fmt.Errorf("quantization type %s for xvec %w", config.Type, storage.ErrNotSupported)
+		return xvec.CollectionSchema{}, status.Errorf(codes.Unimplemented, "quantization type %s for xvec not supported", config.Type)
 	}
 	metric, err := distanceToXvec(distance)
 	if err != nil {
@@ -271,7 +273,7 @@ func (db *Xvec) collectionSchema(ctx context.Context, name string, dimensions in
 	var vectorField xvec.FieldSchema
 	if dimensions == 0 {
 		if distance != Dot {
-			return xvec.CollectionSchema{}, fmt.Errorf("distance method for sparse vector %w", storage.ErrNotSupported)
+			return xvec.CollectionSchema{}, status.Error(codes.Unimplemented, "distance method for sparse vector not supported")
 		}
 		vectorField = xvec.FieldSchema{Name: xvecVectorField, DataType: xvec.DataTypeSparseVectorFP32, Index: xvec.NewFlatIndexParams(metric)}
 	} else {
@@ -293,11 +295,11 @@ func (db *Xvec) collectionSchema(ctx context.Context, name string, dimensions in
 
 func (db *Xvec) DeleteCollection(ctx context.Context, name string) error {
 	if db.closed.Load() {
-		return errors.New("xvec database is closed")
+		return status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	value, found := db.collections.LoadAndDelete(name)
 	if !found {
-		return fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+		return status.Errorf(codes.NotFound, "collection %s not found", name)
 	}
 	collection := value.(*xvec.Collection)
 	if err := collection.Destroy(ctx); err != nil {
@@ -320,7 +322,7 @@ func (db *Xvec) CountVectors(ctx context.Context, name string) (int64, error) {
 	}
 	count := collection.Stats().DocumentCount
 	if count > math.MaxInt64 {
-		return 0, errors.Errorf("xvec collection %s contains too many vectors", name)
+		return 0, status.Errorf(codes.ResourceExhausted, "xvec collection %s contains too many vectors", name)
 	}
 	return int64(count), nil
 }
@@ -485,11 +487,11 @@ func (db *Xvec) QueryVectors(ctx context.Context, name string, q Vector, categor
 
 func (db *Xvec) collection(name string) (*xvec.Collection, error) {
 	if db.closed.Load() {
-		return nil, errors.New("xvec database is closed")
+		return nil, status.Error(codes.Unavailable, "xvec database is closed")
 	}
 	value, found := db.collections.Load(name)
 	if !found {
-		return nil, fmt.Errorf("collection %s: %w", name, storage.ErrNotFound)
+		return nil, status.Errorf(codes.NotFound, "collection %s not found", name)
 	}
 	return value.(*xvec.Collection), nil
 }
@@ -503,7 +505,7 @@ func distanceToXvec(distance Distance) (xvec.MetricType, error) {
 	case Dot:
 		return xvec.MetricTypeIP, nil
 	default:
-		return xvec.MetricTypeUndefined, fmt.Errorf("distance method %v %w", distance, storage.ErrNotSupported)
+		return xvec.MetricTypeUndefined, status.Errorf(codes.Unimplemented, "distance method %v not supported", distance)
 	}
 }
 
@@ -516,7 +518,7 @@ func xvecDistance(metric xvec.MetricType) (Distance, error) {
 	case xvec.MetricTypeIP:
 		return Dot, nil
 	default:
-		return Cosine, fmt.Errorf("xvec metric %s %w", metric, storage.ErrNotSupported)
+		return Cosine, status.Errorf(codes.Unimplemented, "xvec metric %s not supported", metric)
 	}
 }
 

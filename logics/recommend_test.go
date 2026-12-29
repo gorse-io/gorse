@@ -30,6 +30,8 @@ import (
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -205,7 +207,7 @@ func (suite *RecommenderTestSuite) TestItemToItem() {
 	for _, score := range []string{"missing", "item.Missing", "item.Comment", "score > 0"} {
 		cfg.ItemToItem[0].Score = score
 		_, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 1, true)
-		suite.Error(err, score)
+		suite.Equal(codes.InvalidArgument, status.Code(err), score)
 		fallback, err := QueryItemToItem(ctx, suite.dataClient, suite.vectorClient, cfg.ItemToItem[0], "source", []string{"movie"}, 2, false)
 		suite.Require().NoError(err)
 		suite.Equal(scores, fallback)
@@ -493,4 +495,33 @@ func (suite *RecommenderTestSuite) TestUserToUser() {
 
 func TestRecommenderTestSuite(t *testing.T) {
 	suite.Run(t, new(RecommenderTestSuite))
+}
+
+func (suite *RecommenderTestSuite) TestRecommenderErrors() {
+	now := time.Now()
+	_, err := NewItemToItem(config.ItemToItemConfig{}, now, nil)
+	suite.Equal(codes.Unavailable, status.Code(err))
+	_, err = NewUserToUser(config.UserToUserConfig{}, now, nil)
+	suite.Equal(codes.Unavailable, status.Code(err))
+	for kind, want := range map[string]codes.Code{"auto": codes.FailedPrecondition, "unknown": codes.InvalidArgument, "embedding": codes.InvalidArgument} {
+		_, err = NewItemToItem(config.ItemToItemConfig{Type: kind, Column: "+"}, now, &ItemToItemOptions{VectorClient: suite.vectorClient})
+		suite.Equal(want, status.Code(err), kind)
+		_, err = NewUserToUser(config.UserToUserConfig{Type: kind, Column: "+"}, now, &UserToUserOptions{VectorClient: suite.vectorClient})
+		suite.Equal(want, status.Code(err), kind)
+	}
+	for _, cfg := range []config.NonPersonalizedConfig{{Score: "+"}, {Score: "true"}, {Score: "1", Filter: "1"}, {Score: "1", Filter: "+"}} {
+		_, err = NewNonPersonalized(cfg, 1, now)
+		suite.Equal(codes.InvalidArgument, status.Code(err))
+	}
+	r := &Recommender{config: config.RecommendConfig{External: []config.ExternalConfig{{Name: "bad"}}}}
+	_, _, err = r.recommendExternal("missing")(suite.T().Context())
+	suite.Equal(codes.NotFound, status.Code(err))
+	for _, script := range []string{
+		"42", `fetch("/relative").body`, `fetch("ftp://localhost").body`, `fetch("https:///path").body`,
+		`fetch("http://localhost", {method: "bad method"}).body`, `fetch({url: 42}).body`,
+	} {
+		r.config.External[0].Script = script
+		_, _, err = r.recommendExternal("bad")(suite.T().Context())
+		suite.Equal(codes.Internal, status.Code(err), script)
+	}
 }

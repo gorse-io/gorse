@@ -26,12 +26,13 @@ import (
 	"github.com/gorse-io/gorse/common/expression"
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/jaswdr/faker"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -214,7 +215,7 @@ func (suite *baseTestSuite) TestUsers() {
 	err = suite.DeleteUser(ctx, "0")
 	suite.NoError(err)
 	_, err = suite.GetUser(ctx, "0")
-	suite.ErrorIs(err, storage.ErrNotFound)
+	suite.Equal(codes.NotFound, status.Code(err))
 	// test override
 	user, err = suite.GetUser(ctx, "1")
 	suite.NoError(err)
@@ -736,7 +737,7 @@ func (suite *baseTestSuite) TestItems() {
 	err = suite.DeleteItem(ctx, "0")
 	suite.NoError(err)
 	_, err = suite.GetItem(ctx, "0")
-	suite.ErrorIs(err, storage.ErrNotFound)
+	suite.Equal(codes.NotFound, status.Code(err))
 
 	// test override
 	item, err := suite.GetItem(ctx, "4")
@@ -1381,4 +1382,14 @@ func TestMergeLabels(t *testing.T) {
 	got, err = MergeLabels([]byte(`"value"`), json.RawMessage(`null`))
 	require.NoError(t, err)
 	require.Nil(t, got)
+}
+
+func (suite *baseTestSuite) TestInvalidCursor() {
+	ctx := suite.T().Context()
+	_, _, err := suite.GetItems(ctx, "!!!", 1, nil)
+	suite.Equal(codes.InvalidArgument, status.Code(err))
+	_, _, err = suite.GetUsers(ctx, "!!!", 1)
+	suite.Equal(codes.InvalidArgument, status.Code(err))
+	_, _, err = suite.GetFeedback(ctx, "!!!", 1, nil, nil)
+	suite.Equal(codes.InvalidArgument, status.Code(err))
 }

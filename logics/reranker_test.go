@@ -26,6 +26,8 @@ import (
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestReranker(t *testing.T) {
@@ -102,4 +104,32 @@ func TestDecision(t *testing.T) {
 	scores, err = ranker.Rank(t.Context(), nil, nil, nil)
 	require.NoError(t, err)
 	require.Empty(t, scores)
+}
+
+func TestRankerErrors(t *testing.T) {
+	_, err := NewReranker(config.RerankerAPIConfig{QueryTemplate: "{% if %}"})
+	require.Equal(t, codes.InvalidArgument, status.Code(err))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"answers":{},"results":[{"index":-1}]}`))
+	}))
+	defer server.Close()
+	items := []*data.Item{{ItemId: "a"}}
+	d, err := NewDecision(config.DecisionAPIConfig{URL: server.URL, Model: "test", StateTemplate: "test", InstructionsTemplate: "test"})
+	require.NoError(t, err)
+	_, err = d.Rank(t.Context(), &data.User{}, nil, items)
+	assert.Equal(t, codes.Internal, status.Code(err))
+	r, err := NewReranker(config.RerankerAPIConfig{URL: server.URL, QueryTemplate: "test", DocumentTemplate: "test"})
+	require.NoError(t, err)
+	_, err = r.Rank(t.Context(), &data.User{}, nil, items)
+	assert.Equal(t, codes.Internal, status.Code(err))
+}
+
+func TestRankerRequestErrors(t *testing.T) {
+	var r rankerBase
+	err := r.retry(t.Context(), func() error { return &reranker.APIError{StatusCode: http.StatusUnauthorized} })
+	assert.Equal(t, codes.Internal, status.Code(err))
+	attempts := 0
+	err = r.retry(t.Context(), func() error { attempts++; return &reranker.APIError{StatusCode: http.StatusServiceUnavailable} })
+	assert.Equal(t, 3, attempts)
+	assert.Equal(t, codes.Unavailable, status.Code(err))
 }

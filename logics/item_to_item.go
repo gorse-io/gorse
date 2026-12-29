@@ -27,13 +27,14 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/dataset"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
 	"github.com/gorse-io/gorse/storage/vectors"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"go.uber.org/zap"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type ItemToItemOptions struct {
@@ -56,7 +57,7 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 	var query vectors.Vector
 	if itemToItemConfig.Type == "embedding" {
 		item, err := dataClient.GetItem(ctx, itemId)
-		if errors.Is(err, storage.ErrNotFound) {
+		if status.Code(err) == codes.NotFound {
 			return nil, nil
 		}
 		if err != nil {
@@ -64,7 +65,7 @@ func QueryItemToItem(ctx context.Context, dataClient data.Database, vectorClient
 		}
 		columnFunc, err := expr.Compile(itemToItemConfig.Column, expr.Env(map[string]any{"item": data.Item{}}))
 		if err != nil {
-			return nil, errors.WithStack(err)
+			return nil, status.Errorf(codes.Internal, "invalid item column expression: %v", err)
 		}
 		embedding, ok := ExtractItemEmbedding(&item, columnFunc)
 		if !ok || len(embedding) == 0 {
@@ -117,7 +118,7 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 	}), expr.AsFloat64())
 	if err != nil {
 		if strictScore {
-			return nil, err
+			return nil, status.Error(codes.InvalidArgument, "invalid score expression")
 		}
 		log.Logger().Error("failed to compile item-to-item score", zap.Error(err))
 		return scores, nil
@@ -139,7 +140,7 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 		value, err := expr.Run(program, map[string]any{"item": item, "score": score.Score})
 		if err != nil {
 			if strictScore {
-				return nil, err
+				return nil, status.Error(codes.InvalidArgument, "invalid score expression")
 			}
 			log.Logger().Error("failed to evaluate item-to-item score", zap.String("item_id", score.Id), zap.Error(err))
 			return scores, nil
@@ -153,28 +154,28 @@ func RerankItemToItem(ctx context.Context, dataClient data.Database, cfg config.
 
 func NewItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (ItemToItem, error) {
 	if opts == nil || opts.VectorClient == nil {
-		return nil, errors.New("vector database is required for item-to-item")
+		return nil, status.Error(codes.Unavailable, "vector database is required for item-to-item")
 	}
 	switch cfg.Type {
 	case "embedding":
 		return newEmbeddingItemToItem(cfg, scanTime, opts)
 	case "tags":
 		if opts.TagsIDF == nil {
-			return nil, errors.New("tags IDF is required for tags item-to-item")
+			return nil, status.Error(codes.FailedPrecondition, "tags IDF is required for tags item-to-item")
 		}
 		return newTagsItemToItem(cfg, scanTime, opts, opts.TagsIDF)
 	case "users":
 		if opts.UsersIDF == nil {
-			return nil, errors.New("users IDF is required for users item-to-item")
+			return nil, status.Error(codes.FailedPrecondition, "users IDF is required for users item-to-item")
 		}
 		return newUsersItemToItem(cfg, scanTime, opts, opts.UsersIDF)
 	case "auto":
 		if opts.TagsIDF == nil || opts.UsersIDF == nil {
-			return nil, errors.New("tags and users IDF are required for auto item-to-item")
+			return nil, status.Error(codes.FailedPrecondition, "tags and users IDF are required for auto item-to-item")
 		}
 		return newAutoItemToItem(cfg, scanTime, opts, opts.TagsIDF, opts.UsersIDF)
 	default:
-		return nil, errors.New("invalid item-to-item type")
+		return nil, status.Error(codes.InvalidArgument, "invalid item-to-item type")
 	}
 }
 
@@ -197,7 +198,7 @@ type embeddingItemToItem struct {
 func newEmbeddingItemToItem(cfg config.ItemToItemConfig, scanTime time.Time, opts *ItemToItemOptions) (*embeddingItemToItem, error) {
 	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"item": data.Item{}}))
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.InvalidArgument, "invalid item column expression: %v", err)
 	}
 	return &embeddingItemToItem{
 		VectorWriter: newItemToItemVectorWriter(cfg, scanTime, opts.LastUpdateAt, opts, false),
@@ -242,7 +243,7 @@ type tagsItemToItem struct {
 func newTagsItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions, idf []float32) (ItemToItem, error) {
 	columnFunc, err := expr.Compile(cfg.Column, expr.Env(map[string]any{"item": data.Item{}}))
 	if err != nil {
-		return nil, err
+		return nil, status.Errorf(codes.InvalidArgument, "invalid item column expression: %v", err)
 	}
 	return &tagsItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), columnFunc: columnFunc, idf: idf}, nil
 }
@@ -272,7 +273,7 @@ type usersItemToItem struct {
 
 func newUsersItemToItem(cfg config.ItemToItemConfig, timestamp time.Time, opts *ItemToItemOptions, idf []float32) (ItemToItem, error) {
 	if cfg.Column != "" {
-		return nil, errors.New("column is not supported in users item-to-item")
+		return nil, status.Error(codes.InvalidArgument, "column is not supported in users item-to-item")
 	}
 	return &usersItemToItem{VectorWriter: newItemToItemVectorWriter(cfg, timestamp, time.Time{}, opts, true), idf: idf}, nil
 }

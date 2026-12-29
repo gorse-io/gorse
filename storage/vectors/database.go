@@ -25,6 +25,8 @@ import (
 	"github.com/gorse-io/gorse/storage"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type Distance int
@@ -217,4 +219,17 @@ func Open(path, tablePrefix string, opts ...storage.Option) (Database, error) {
 		}
 	}
 	return nil, errors.Errorf("Unknown database: %s", path)
+}
+
+// A vector backend's credentials, limits and query parameters belong to
+// Gorse, not to the caller of the recommendation API.
+func backendError(err error) error {
+	switch status.Code(err) {
+	case codes.Unauthenticated, codes.PermissionDenied, codes.InvalidArgument,
+		codes.FailedPrecondition, codes.OutOfRange, codes.ResourceExhausted,
+		codes.Aborted, codes.AlreadyExists:
+		return status.Errorf(codes.Internal, "vector backend: %v", err)
+	default:
+		return errors.WithStack(err)
+	}
 }

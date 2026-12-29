@@ -18,7 +18,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"time"
 
@@ -34,6 +33,8 @@ import (
 	"go.mongodb.org/mongo-driver/mongo/options"
 	"go.mongodb.org/mongo-driver/x/mongo/driver/connstring"
 	"go.opentelemetry.io/contrib/instrumentation/go.mongodb.org/mongo-driver/mongo/otelmongo"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func init() {
@@ -404,7 +405,7 @@ func (db *MongoDB) ModifyItem(ctx context.Context, itemId string, patch ItemPatc
 		var item Item
 		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&item)
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return storage.ErrNotFound
+			return status.Errorf(codes.NotFound, "item %s not found", itemId)
 		}
 		if err != nil {
 			return err
@@ -443,7 +444,7 @@ func (db *MongoDB) GetItem(ctx context.Context, itemId string) (item Item, err e
 	c := db.client.Database(db.dbName).Collection(db.ItemsTable())
 	r := c.FindOne(ctx, bson.M{"itemid": itemId})
 	if r.Err() == mongo.ErrNoDocuments {
-		err = fmt.Errorf("item %s %w", itemId, storage.ErrNotFound)
+		err = status.Errorf(codes.NotFound, "item %s not found", itemId)
 		return
 	}
 	err = r.Decode(&item)
@@ -481,7 +482,7 @@ func (db *MongoDB) SearchItems(ctx context.Context, query string, n int) ([]Scor
 func (db *MongoDB) GetItems(ctx context.Context, cursor string, n int, timeLimit *time.Time) (string, []Item, error) {
 	buf, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 	}
 	cursorItem := string(buf)
 	c := db.client.Database(db.dbName).Collection(db.ItemsTable())
@@ -660,7 +661,7 @@ func (db *MongoDB) ModifyUser(ctx context.Context, userId string, patch UserPatc
 		var user User
 		err := c.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"labels": 1, "_id": 0})).Decode(&user)
 		if errors.Is(err, mongo.ErrNoDocuments) {
-			return storage.ErrNotFound
+			return status.Errorf(codes.NotFound, "user %s not found", userId)
 		}
 		if err != nil {
 			return err
@@ -699,7 +700,7 @@ func (db *MongoDB) GetUser(ctx context.Context, userId string) (user User, err e
 	c := db.client.Database(db.dbName).Collection(db.UsersTable())
 	r := c.FindOne(ctx, bson.M{"userid": userId})
 	if r.Err() == mongo.ErrNoDocuments {
-		err = fmt.Errorf("user %s %w", userId, storage.ErrNotFound)
+		err = status.Errorf(codes.NotFound, "user %s not found", userId)
 		return
 	}
 	err = r.Decode(&user)
@@ -711,7 +712,7 @@ func (db *MongoDB) GetUser(ctx context.Context, userId string) (user User, err e
 func (db *MongoDB) GetUsers(ctx context.Context, cursor string, n int) (string, []User, error) {
 	buf, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 	}
 	cursorUser := string(buf)
 	c := db.client.Database(db.dbName).Collection(db.UsersTable())
@@ -849,7 +850,7 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 		for _, userId := range userList {
 			_, err := db.GetUser(ctx, userId)
 			if err != nil {
-				if errors.Is(err, storage.ErrNotFound) {
+				if status.Code(err) == codes.NotFound {
 					users.Remove(userId)
 					continue
 				}
@@ -876,7 +877,7 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 		for _, itemId := range itemList {
 			_, err := db.GetItem(ctx, itemId)
 			if err != nil {
-				if errors.Is(err, storage.ErrNotFound) {
+				if status.Code(err) == codes.NotFound {
 					items.Remove(itemId)
 					continue
 				}
@@ -933,7 +934,7 @@ func (db *MongoDB) BatchInsertFeedback(ctx context.Context, feedback []Feedback,
 func (db *MongoDB) GetFeedback(ctx context.Context, cursor string, n int, beginTime, endTime *time.Time, feedbackTypes ...string) (string, []Feedback, error) {
 	buf, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 	}
 	c := db.client.Database(db.dbName).Collection(db.FeedbackTable())
 	opt := options.Find()
@@ -944,7 +945,7 @@ func (db *MongoDB) GetFeedback(ctx context.Context, cursor string, n int, beginT
 	if len(buf) > 0 {
 		feedbackKey, err := feedbackKeyFromString(string(buf))
 		if err != nil {
-			return "", nil, err
+			return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 		}
 		filter["feedbackkey"] = bson.M{"$gt": feedbackKey}
 	}

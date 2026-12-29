@@ -18,38 +18,42 @@ import (
 	"context"
 	"time"
 
-	"github.com/gorse-io/gorse/storage"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
+
+// ErrNoDatabase is returned by unconfigured storage clients.
+var ErrNoDatabase = status.Error(codes.Unavailable, "database not assigned")
 
 // NoDatabase is a no-op database that does nothing.
 // Used when no vector store is configured.
 type NoDatabase struct{}
 
-func (NoDatabase) Init() error                                { return storage.ErrNoDatabase }
+func (NoDatabase) Init() error                                { return ErrNoDatabase }
 func (NoDatabase) Optimize(_ context.Context, _ string) error { return nil }
-func (NoDatabase) Close() error                               { return storage.ErrNoDatabase }
+func (NoDatabase) Close() error                               { return ErrNoDatabase }
 func (NoDatabase) ListCollections(_ context.Context) ([]string, error) {
-	return nil, storage.ErrNoDatabase
+	return nil, ErrNoDatabase
 }
 func (NoDatabase) DescribeCollection(_ context.Context, _ string) (*CollectionInfo, error) {
-	return nil, storage.ErrNoDatabase
+	return nil, ErrNoDatabase
 }
 func (NoDatabase) AddCollection(_ context.Context, _ string, _ int, _ Distance, _ VectorConfig) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
-func (NoDatabase) DeleteCollection(_ context.Context, _ string) error { return storage.ErrNoDatabase }
+func (NoDatabase) DeleteCollection(_ context.Context, _ string) error { return ErrNoDatabase }
 func (NoDatabase) CountVectors(_ context.Context, _ string) (int64, error) {
-	return 0, storage.ErrNoDatabase
+	return 0, ErrNoDatabase
 }
 func (NoDatabase) AddVectors(_ context.Context, _ string, _ []Vector) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 func (NoDatabase) GetVectors(_ context.Context, _ string, _ []string) ([]Vector, error) {
-	return nil, storage.ErrNoDatabase
+	return nil, ErrNoDatabase
 }
 func (NoDatabase) DeleteVectors(_ context.Context, _ string, _ time.Time) error {
-	return storage.ErrNoDatabase
+	return ErrNoDatabase
 }
 func (NoDatabase) QueryVectors(_ context.Context, _ string, _ Vector, _ []string, _ int) ([]ScoredVector, error) {
-	return nil, storage.ErrNoDatabase
+	return nil, ErrNoDatabase
 }

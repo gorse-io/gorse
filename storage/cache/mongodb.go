@@ -275,7 +275,7 @@ func (m MongoDB) UpdateScores(ctx context.Context, collections []string, subset 
 
 func (m MongoDB) DeleteScores(ctx context.Context, collections []string, condition ScoreCondition) error {
 	if err := condition.Check(); err != nil {
-		return errors.WithStack(err)
+		return err
 	}
 	filter := bson.M{"collection": bson.M{"$in": collections}}
 	if condition.Subset != nil {

@@ -19,10 +19,11 @@ import (
 	"testing"
 
 	"github.com/gorse-io/gorse/common/log"
-	"github.com/gorse-io/gorse/storage"
 	"github.com/milvus-io/milvus/client/v2/milvusclient"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 var (
@@ -48,9 +49,9 @@ func (suite *MilvusTestSuite) SetupSuite() {
 func (suite *MilvusTestSuite) TestInvalidSparseCollection() {
 	ctx := suite.T().Context()
 	err := suite.AddCollection(ctx, "test_invalid_sparse", 0, Cosine, VectorConfig{})
-	suite.ErrorIs(err, storage.ErrNotSupported)
+	suite.Equal(codes.Unimplemented, status.Code(err))
 	_, err = suite.DescribeCollection(ctx, "test_invalid_sparse")
-	suite.ErrorIs(err, storage.ErrNotFound)
+	suite.Equal(codes.NotFound, status.Code(err))
 }
 
 func (suite *MilvusTestSuite) TestQuantization() {

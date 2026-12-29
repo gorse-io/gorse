@@ -36,6 +36,8 @@ import (
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	semconv "go.opentelemetry.io/otel/semconv/v1.12.0"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -770,7 +772,10 @@ func (d *SQLDatabase) GetItem(ctx context.Context, itemId string) (Item, error) 
 		}
 		return item, nil
 	}
-	return Item{}, fmt.Errorf("item %s %w", itemId, storage.ErrNotFound)
+	if err := result.Err(); err != nil {
+		return Item{}, errors.WithStack(err)
+	}
+	return Item{}, status.Errorf(codes.NotFound, "item %s not found", itemId)
 }
 
 // SearchItems searches items from the database.
@@ -864,7 +869,7 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 			var current []byte
 			err := d.gormDB.WithContext(ctx).Table(d.ItemsTable()).Where(filter).Select("labels").Row().Scan(&current)
 			if errors.Is(err, sql.ErrNoRows) {
-				return storage.ErrNotFound
+				return status.Errorf(codes.NotFound, "item %s not found", itemId)
 			}
 			if err != nil {
 				return err
@@ -887,7 +892,7 @@ func (d *SQLDatabase) ModifyItem(ctx context.Context, itemId string, patch ItemP
 func (d *SQLDatabase) GetItems(ctx context.Context, cursor string, n int, timeLimit *time.Time) (string, []Item, error) {
 	buf, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 	}
 	cursorItem := string(buf)
 	tx := d.gormDB.WithContext(ctx).
@@ -1083,7 +1088,10 @@ func (d *SQLDatabase) GetUser(ctx context.Context, userId string) (User, error) 
 		}
 		return user, nil
 	}
-	return User{}, fmt.Errorf("user %s %w", userId, storage.ErrNotFound)
+	if err := result.Err(); err != nil {
+		return User{}, errors.WithStack(err)
+	}
+	return User{}, status.Errorf(codes.NotFound, "user %s not found", userId)
 }
 
 // ModifyUser modify a user in MySQL.
@@ -1104,7 +1112,7 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 			var current []byte
 			err := d.gormDB.WithContext(ctx).Table(d.UsersTable()).Where(filter).Select("labels").Row().Scan(&current)
 			if errors.Is(err, sql.ErrNoRows) {
-				return storage.ErrNotFound
+				return status.Errorf(codes.NotFound, "user %s not found", userId)
 			}
 			if err != nil {
 				return err
@@ -1127,7 +1135,7 @@ func (d *SQLDatabase) ModifyUser(ctx context.Context, userId string, patch UserP
 func (d *SQLDatabase) GetUsers(ctx context.Context, cursor string, n int) (string, []User, error) {
 	buf, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 	}
 	cursorUser := string(buf)
 	tx := d.gormDB.WithContext(ctx).
@@ -1356,13 +1364,13 @@ func (d *SQLDatabase) BatchInsertFeedback(ctx context.Context, feedback []Feedba
 func (d *SQLDatabase) GetFeedback(ctx context.Context, cursor string, n int, beginTime, endTime *time.Time, feedbackTypes ...string) (string, []Feedback, error) {
 	buf, err := base64.StdEncoding.DecodeString(cursor)
 	if err != nil {
-		return "", nil, errors.WithStack(err)
+		return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 	}
 	tx := d.gormDB.WithContext(ctx).Table(d.FeedbackTable()).Select("feedback_type, user_id, item_id, value, time_stamp, updated, created_at, labels, comment")
 	if len(buf) > 0 {
 		var cursorKey FeedbackKey
 		if err := jsonutil.Unmarshal(buf, &cursorKey); err != nil {
-			return "", nil, err
+			return "", nil, status.Error(codes.InvalidArgument, "invalid cursor")
 		}
 		tx.Where("(feedback_type, user_id, item_id) >= (?,?,?)", cursorKey.FeedbackType, cursorKey.UserId, cursorKey.ItemId)
 	}
