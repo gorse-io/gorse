@@ -156,6 +156,52 @@ func (suite *MasterAPITestSuite) TearDownTest() {
 	suite.NoError(err)
 }
 
+func (suite *MasterAPITestSuite) TestLoginPage() {
+	get := func(cookie string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/login", nil)
+		if cookie != "" {
+			req.Header.Set("Cookie", cookie)
+		}
+		w := httptest.NewRecorder()
+		suite.login(w, req)
+		return w
+	}
+
+	// the login page is served to anonymous users
+	w := get("")
+	suite.Equal(http.StatusOK, w.Code)
+	suite.Contains(w.Header().Get("Cache-Control"), "no-store")
+
+	// the login page is served if the session is invalid
+	suite.Equal(http.StatusOK, get("session=invalid").Code)
+
+	// authenticated users are redirected to the dashboard
+	w = get(suite.cookie)
+	suite.Equal(http.StatusFound, w.Code)
+	suite.Equal("/", w.Header().Get("Location"))
+
+	// there is nothing to log in to if no credentials are configured
+	suite.Config.Master.DashboardUserName = ""
+	suite.Config.Master.DashboardPassword = ""
+	w = get("")
+	suite.Equal(http.StatusFound, w.Code)
+	suite.Equal("/", w.Header().Get("Location"))
+}
+
+func (suite *MasterAPITestSuite) TestLogout() {
+	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
+	req.Header.Set("Cookie", suite.cookie)
+	w := httptest.NewRecorder()
+	suite.logout(w, req)
+	suite.Equal(http.StatusFound, w.Code)
+	suite.Equal("/login", w.Header().Get("Location"))
+	cleared := make(map[string]int)
+	for _, cookie := range w.Result().Cookies() {
+		cleared[cookie.Name] = cookie.MaxAge
+	}
+	suite.Equal(map[string]int{"session": -1, "id_token": -1}, cleared)
+}
+
 func (suite *MasterAPITestSuite) TestExportUsers() {
 	ctx := suite.T().Context()
 	// insert users
