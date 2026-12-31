@@ -397,12 +397,9 @@ func (r *Redis) DeleteScores(ctx context.Context, collections []string, conditio
 		fmt.Fprintf(&builder, " @id:{ %s }", escape(*condition.Id))
 	}
 	if condition.Before != nil {
-		// Use an inclusive upper bound (T-1) rather than an exclusive one (T).
-		// Timestamps are whole microseconds, so both select the same documents,
-		// but RediSearch answers the exclusive bound by scanning every entry
-		// whose timestamp equals T. Callers pass the timestamp of the run that
-		// has just written its documents, so that is every document written so
-		// far in the run and the query gets slower as the run proceeds.
+		// Timestamps are stored in whole microseconds, so < T is equivalent to <= T-1.
+		// The inclusive bound can avoid an expensive RediSearch scan of documents
+		// that share the current run's timestamp.
 		fmt.Fprintf(&builder, " @timestamp:[-inf %d]", condition.Before.UnixMicro()-1)
 	}
 	for {
