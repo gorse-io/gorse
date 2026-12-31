@@ -16,6 +16,7 @@ package worker
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -74,6 +75,55 @@ func compressLabelsEmbeddings(pool *strutil.GoPool, labels any) any {
 		return pool.Align(typed)
 	default:
 		return labels
+	}
+}
+
+// itemSize estimates the memory used by a cached item in bytes.
+func itemSize(item *data.Item) int64 {
+	const cacheEntrySize = 64
+	v := reflect.ValueOf(item).Elem()
+	return cacheEntrySize + int64(v.Type().Size()) + referencedSize(v)
+}
+
+// referencedSize estimates the memory referenced by v in bytes, not including v itself. It uses reflection because
+// labels read from MongoDB may contain BSON types.
+func referencedSize(v reflect.Value) int64 {
+	switch v.Kind() {
+	case reflect.String:
+		return int64(v.Len())
+	case reflect.Interface:
+		if v.IsNil() {
+			return 0
+		}
+		return int64(v.Elem().Type().Size()) + referencedSize(v.Elem())
+	case reflect.Slice:
+		size := int64(v.Len()) * int64(v.Type().Elem().Size())
+		switch v.Type().Elem().Kind() {
+		case reflect.String, reflect.Interface, reflect.Slice, reflect.Struct, reflect.Map:
+			for i := range v.Len() {
+				size += referencedSize(v.Index(i))
+			}
+		}
+		return size
+	case reflect.Struct:
+		var size int64
+		for i := range v.NumField() {
+			size += referencedSize(v.Field(i))
+		}
+		return size
+	case reflect.Map:
+		// The number of slots is a power of two, and maps with more than 8 slots are at most 7/8 full.
+		slots := 8
+		for v.Len() > 8 && v.Len() > slots/8*7 {
+			slots *= 2
+		}
+		size := 48 + int64(slots)*int64(v.Type().Key().Size()+v.Type().Elem().Size())
+		for iter := v.MapRange(); iter.Next(); {
+			size += referencedSize(iter.Key()) + referencedSize(iter.Value())
+		}
+		return size
+	default:
+		return 0
 	}
 }
 
@@ -696,42 +746,99 @@ func (p *Pipeline) applyReplacementDecay(
 	return updated
 }
 
-// ItemCache is alias of map[string]data.Item.
+// maxItemCacheBytes limits the estimated size of the items kept by an ItemCache.
+const maxItemCacheBytes = 512 << 20
+
+type cachedItem struct {
+	*data.Item
+	size int64
+}
+
+// itemCacheGeneration holds cached items and the pool that deduplicates their labels.
+type itemCacheGeneration struct {
+	items map[string]cachedItem
+	pool  *strutil.GoPool
+	size  int64
+}
+
+func newItemCacheGeneration() *itemCacheGeneration {
+	return &itemCacheGeneration{
+		items: make(map[string]cachedItem),
+		pool:  strutil.NewGoPool(),
+	}
+}
+
+// ItemCache caches items in two generations. Once the current generation holds half of maxBytes, it becomes the
+// previous one and the old previous generation is dropped along with its string pool. Items found in the previous
+// generation move to the current one, so frequently used items stay cached.
 type ItemCache struct {
-	Client data.Database
-	Data   sync.Map
-	Pool   *strutil.GoPool
+	client   data.Database
+	maxBytes int64
+	mu       sync.RWMutex
+	current  *itemCacheGeneration
+	previous *itemCacheGeneration
 }
 
 // NewItemCache creates a new ItemCache.
 func NewItemCache(client data.Database) *ItemCache {
 	return &ItemCache{
-		Client: client,
-		Data:   sync.Map{},
-		Pool:   strutil.NewGoPool(),
+		client:   client,
+		maxBytes: maxItemCacheBytes,
+		current:  newItemCacheGeneration(),
+		previous: newItemCacheGeneration(),
+	}
+}
+
+// store adds items to the current generation.
+func (c *ItemCache) store(items []cachedItem) {
+	if len(items) == 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, item := range items {
+		if _, exists := c.current.items[item.ItemId]; exists {
+			continue
+		}
+		if len(c.current.items) > 0 && c.current.size+item.size > c.maxBytes/2 {
+			c.previous, c.current = c.current, newItemCacheGeneration()
+		}
+		c.current.items[item.ItemId] = item
+		c.current.size += item.size
 	}
 }
 
 func (c *ItemCache) GetSlice(ctx context.Context, itemIds []string) ([]*data.Item, error) {
-	requests := lo.Filter(itemIds, func(itemId string, _ int) bool {
-		_, exists := c.Data.Load(itemId)
-		return !exists
-	})
-	response, err := c.Client.BatchGetItems(ctx, requests, data.GetOptions{})
+	// Items may be evicted at any time, so collect them here instead of reading them back from the cache.
+	items := make(map[string]*data.Item, len(itemIds))
+	var requests []string
+	var stores []cachedItem
+	c.mu.RLock()
+	pool := c.current.pool
+	for _, itemId := range itemIds {
+		if item, exists := c.current.items[itemId]; exists {
+			items[itemId] = item.Item
+		} else if item, exists = c.previous.items[itemId]; exists {
+			items[itemId] = item.Item
+			stores = append(stores, item)
+		} else {
+			requests = append(requests, itemId)
+		}
+	}
+	c.mu.RUnlock()
+	response, err := c.client.BatchGetItems(ctx, requests, data.GetOptions{})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	for i := range response {
-		response[i].Labels = compressLabelsEmbeddings(c.Pool, response[i].Labels)
-		c.Data.Store(response[i].ItemId, &response[i])
+	for _, item := range response {
+		item.Labels = compressLabelsEmbeddings(pool, item.Labels)
+		items[item.ItemId] = &item
+		stores = append(stores, cachedItem{Item: &item, size: itemSize(&item)})
 	}
+	c.store(stores)
 	return lo.FilterMap(itemIds, func(itemId string, _ int) (*data.Item, bool) {
-		val, exists := c.Data.Load(itemId)
-		if !exists {
-			return nil, false
-		}
-		item := val.(*data.Item)
-		return item, !item.IsHidden
+		item, exists := items[itemId]
+		return item, exists && !item.IsHidden
 	}), nil
 }
 
