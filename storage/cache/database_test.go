@@ -526,6 +526,7 @@ func (suite *baseTestSuite) TestTimestampPrecision() {
 	// add scores
 	err := suite.AddScores(ctx, "a", "s", []Score{
 		{Id: "1", Score: 1, Categories: []string{""}, Timestamp: timestamp},
+		{Id: "2", Score: 2, Categories: []string{""}, Timestamp: timestamp.Add(-time.Millisecond)},
 	})
 	suite.NoError(err)
 	// remove by timestamp
@@ -533,10 +534,12 @@ func (suite *baseTestSuite) TestTimestampPrecision() {
 		Subset: new("s"),
 		Before: new(timestamp)})
 	suite.NoError(err)
-	// search scores
+	// search scores: the bound is exclusive, so only the older score is removed
 	documents, err := suite.SearchScores(ctx, "a", "s", nil, 0, -1)
 	suite.NoError(err)
-	suite.NotEmpty(documents)
+	if suite.Len(documents, 1) {
+		suite.Equal("1", documents[0].Id)
+	}
 }
 
 func TestKey(t *testing.T) {
