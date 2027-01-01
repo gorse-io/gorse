@@ -17,6 +17,8 @@ package worker
 import (
 	"context"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -28,8 +30,10 @@ import (
 	"github.com/gorse-io/gorse/model/ctr"
 	"github.com/gorse-io/gorse/storage/cache"
 	"github.com/gorse-io/gorse/storage/data"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
+	"go.mongodb.org/mongo-driver/bson/primitive"
 	"modernc.org/strutil"
 )
 
@@ -78,6 +82,124 @@ func (suite *PipelineTestSuite) TestGetMap() {
 	items, err := c.GetMap(suite.T().Context(), []string{"1", "2", "3", "4", "5", "6"})
 	suite.NoError(err)
 	suite.Equal(5, len(items))
+}
+
+// itemClient generates items and records how often each of them is fetched.
+type itemClient struct {
+	data.Database
+	mu      sync.Mutex
+	fetched map[string]int
+}
+
+func (c *itemClient) BatchGetItems(_ context.Context, itemIds []string, _ data.GetOptions) ([]data.Item, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.fetched == nil {
+		c.fetched = make(map[string]int)
+	}
+	items := make([]data.Item, 0, len(itemIds))
+	for _, itemId := range itemIds {
+		c.fetched[itemId]++
+		if itemId == "missing" {
+			continue
+		}
+		items = append(items, data.Item{
+			ItemId:   itemId,
+			IsHidden: itemId == "hidden",
+			Labels:   map[string]any{"title": "title of " + itemId, "embedding": make([]float32, 512)},
+		})
+	}
+	return items, nil
+}
+
+func newTestItemCache(client data.Database, maxItems int) *ItemCache {
+	item := data.Item{ItemId: "item-0000", Labels: map[string]any{"title": "title of item-0000", "embedding": make([]uint16, 512)}}
+	c := NewItemCache(client)
+	c.maxBytes = int64(maxItems) * itemSize(&item)
+	return c
+}
+
+func TestItemCacheEviction(t *testing.T) {
+	client := new(itemClient)
+	c := newTestItemCache(client, 20)
+	for i := range 200 {
+		itemId := fmt.Sprintf("item-%04d", i)
+		items, err := c.GetSlice(t.Context(), []string{"hot", itemId})
+		assert.NoError(t, err)
+		if assert.Len(t, items, 2) {
+			assert.Equal(t, "hot", items[0].ItemId)
+			assert.Equal(t, itemId, items[1].ItemId)
+			assert.Equal(t, "title of "+itemId, items[1].Labels.(map[string]any)["title"])
+		}
+		assert.LessOrEqual(t, c.current.size+c.previous.size, c.maxBytes)
+		assert.LessOrEqual(t, c.current.pool.Count()+c.previous.pool.Count(), 2*(20+2))
+	}
+	// frequently used items stay, recently used items stay, old items are dropped
+	_, err := c.GetSlice(t.Context(), []string{"hot", "item-0199", "item-0000"})
+	assert.NoError(t, err)
+	assert.Equal(t, 1, client.fetched["hot"])
+	assert.Equal(t, 1, client.fetched["item-0199"])
+	assert.Equal(t, 2, client.fetched["item-0000"])
+}
+
+func TestItemCacheSmallerThanRequest(t *testing.T) {
+	itemIds := []string{"hidden", "missing"}
+	for i := range 100 {
+		itemIds = append(itemIds, fmt.Sprintf("item-%04d", i))
+	}
+	for _, maxItems := range []int{0, 1, 10} {
+		c := newTestItemCache(new(itemClient), maxItems)
+		for range 2 {
+			items, err := c.GetSlice(t.Context(), itemIds)
+			assert.NoError(t, err)
+			assert.Equal(t, itemIds[2:], lo.Map(items, func(item *data.Item, _ int) string { return item.ItemId }))
+		}
+	}
+}
+
+func TestItemCacheConcurrent(t *testing.T) {
+	c := newTestItemCache(new(itemClient), 20)
+	var wg sync.WaitGroup
+	for job := range 8 {
+		wg.Go(func() {
+			for i := range 200 {
+				itemIds := []string{"hot", fmt.Sprintf("item-%04d", (i+job*7)%50)}
+				items, err := c.GetMap(t.Context(), itemIds)
+				assert.NoError(t, err)
+				assert.Len(t, items, 2)
+			}
+		})
+	}
+	wg.Wait()
+	// every item is counted once, also when several jobs stored it at the same time
+	for _, generation := range []*itemCacheGeneration{c.current, c.previous} {
+		assert.Equal(t, lo.SumBy(lo.Values(generation.items), func(item cachedItem) int64 { return item.size }), generation.size)
+	}
+	assert.LessOrEqual(t, c.current.size+c.previous.size, c.maxBytes)
+}
+
+func TestItemSize(t *testing.T) {
+	empty := itemSize(&data.Item{})
+	assert.Positive(t, empty)
+	for name, tc := range map[string]struct {
+		item data.Item
+		size int64
+	}{
+		"comment":          {data.Item{Comment: strings.Repeat("x", 1000)}, 1000},
+		"categories":       {data.Item{Categories: []string{strings.Repeat("x", 1000)}}, 1000},
+		"embedding":        {data.Item{Labels: make([]uint16, 1000)}, 2000},
+		"nested embedding": {data.Item{Labels: map[string]any{"a": map[string]any{"b": make([]uint16, 1000)}}}, 2000},
+		"list of strings":  {data.Item{Labels: []any{strings.Repeat("x", 1000), strings.Repeat("y", 1000)}}, 2000},
+		"number":           {data.Item{Labels: 1.5}, 8},
+		"BSON document": {data.Item{Labels: []any{
+			primitive.D{{Key: "text", Value: strings.Repeat("x", 1000)}, {Key: "embedding", Value: primitive.A{1.0, 2.0}}},
+			primitive.Binary{Data: make([]byte, 1000)},
+		}}, 2000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			assert.GreaterOrEqual(t, itemSize(&tc.item)-empty, tc.size)
+		})
+	}
 }
 
 func TestPipeline(t *testing.T) {

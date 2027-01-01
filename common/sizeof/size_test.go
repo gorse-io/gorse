@@ -62,3 +62,39 @@ func TestDeepSize(t *testing.T) {
 	j := []int8{1, 2, 3, 4}
 	assert.Equal(t, 3*8+4, DeepSize(j))
 }
+
+func TestDeepSizeNested(t *testing.T) {
+	type item struct {
+		Name   string
+		Labels any
+		Tags   [1]string
+	}
+
+	assert.Equal(t, DeepSize(item{})+6, DeepSize(item{Name: "abc", Tags: [1]string{"def"}}))
+	labels := map[string]any{"vector": make([]uint16, 0)}
+	before := DeepSize(item{Labels: labels})
+	assert.Greater(t, before, DeepSize(item{}))
+	labels["vector"] = make([]uint16, 1, 1536)
+	assert.Equal(t, before+1536*2, DeepSize(item{Labels: labels}))
+	assert.Equal(t, DeepSize([]float32{})+16, DeepSize(make([]float32, 1, 4)))
+}
+
+func TestDeepSizeNil(t *testing.T) { assert.Zero(t, DeepSize(nil)) }
+
+func BenchmarkDeepSizeEmbedding(b *testing.B) {
+	labels := map[string]any{"vector": make([]uint16, 1536)}
+	for b.Loop() {
+		DeepSize(labels)
+	}
+}
+
+func TestDeepSizeContainerCycles(t *testing.T) {
+	m := map[string]any{"self": nil}
+	before := DeepSize(m)
+	m["self"] = m
+	assert.Equal(t, before+DeepSize((map[string]any)(nil)), DeepSize(m))
+	s := make([]any, 1)
+	before = DeepSize(s)
+	s[0] = s
+	assert.Equal(t, before+DeepSize([]any(nil)), DeepSize(s))
+}

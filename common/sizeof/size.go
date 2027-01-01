@@ -17,6 +17,9 @@ package sizeof
 import (
 	"math"
 	"reflect"
+	"time"
+
+	mapset "github.com/deckarep/golang-set/v2"
 )
 
 // DeepSize reports the size of v in bytes, as reflect.Size, but also including
@@ -41,20 +44,32 @@ import (
 // zero values from sharing or reslicing, but without explicitly reslicing the
 // reflect package cannot touch them.
 func DeepSize(v any) int {
-	return int(valueSize(reflect.ValueOf(v), make(map[uintptr]bool)))
+	return int(valueSize(reflect.ValueOf(v), mapset.NewThreadUnsafeSet[uintptr]()))
 }
 
-func valueSize(v reflect.Value, seen map[uintptr]bool) uintptr {
+func valueSize(v reflect.Value, seen mapset.Set[uintptr]) uintptr {
+	if !v.IsValid() {
+		return 0
+	}
 	base := v.Type().Size()
 	switch v.Kind() {
-	case reflect.Pointer:
-		p := v.Pointer()
-		if !seen[p] && !v.IsNil() {
-			seen[p] = true
-			return base + valueSize(v.Elem(), seen)
+	case reflect.Pointer, reflect.Map, reflect.Slice:
+		if v.IsNil() || !seen.Add(v.Pointer()) {
+			return base
 		}
+	}
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return base + valueSize(v.Elem(), seen)
 
 	case reflect.Slice:
+		// Numeric vectors have no referenced storage.
+		switch v.Type().Elem().Kind() {
+		case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+			reflect.Float32, reflect.Float64, reflect.Complex64, reflect.Complex128:
+			return base + uintptr(v.Cap())*v.Type().Elem().Size()
+		}
 		n := v.Len()
 		for i := range n {
 			base += valueSize(v.Index(i), seen)
@@ -64,7 +79,7 @@ func valueSize(v reflect.Value, seen map[uintptr]bool) uintptr {
 		// we can't get the values directly, assume they're zeroes. That may be
 		// incorrect, in which case we may underestimate.
 		if cap := v.Cap(); cap > n {
-			base += v.Type().Size() * uintptr(cap-n)
+			base += v.Type().Elem().Size() * uintptr(cap-n)
 		}
 
 	case reflect.Map:
@@ -78,10 +93,10 @@ func valueSize(v reflect.Value, seen map[uintptr]bool) uintptr {
 		if nb == 0 {
 			nb = 1
 		}
-		base = 16 * nb
-		for _, key := range v.MapKeys() {
-			base += valueSize(key, seen)
-			base += valueSize(v.MapIndex(key), seen)
+		base += 16 * nb
+		for iter := v.MapRange(); iter.Next(); {
+			base += valueSize(iter.Key(), seen)
+			base += valueSize(iter.Value(), seen)
 		}
 
 		// We have nb buckets of 8 slots each, and v.Len() slots are filled.
@@ -91,19 +106,19 @@ func valueSize(v reflect.Value, seen map[uintptr]bool) uintptr {
 		base += (8*nb - uintptr(v.Len())) * (zk + zv)
 
 	case reflect.Struct:
-		// Chase pointer and slice fields and add the size of their members.
-		for _, f := range v.Fields() {
-			f := f
-			switch f.Kind() {
-			case reflect.Pointer:
-				p := f.Pointer()
-				if !seen[p] && !f.IsNil() {
-					seen[p] = true
-					base += valueSize(f.Elem(), seen)
-				}
-			case reflect.Slice:
-				base += valueSize(f, seen)
-			}
+		// A timestamp's location is shared across items.
+		if v.Type() == reflect.TypeFor[time.Time]() {
+			return base
+		}
+		// The struct already includes the inline size of each field.
+		for i := range v.NumField() {
+			field := v.Field(i)
+			base += valueSize(field, seen) - field.Type().Size()
+		}
+
+	case reflect.Array:
+		for i := range v.Len() {
+			base += valueSize(v.Index(i), seen) - v.Type().Elem().Size()
 		}
 
 	case reflect.String:
