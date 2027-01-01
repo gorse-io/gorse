@@ -18,6 +18,8 @@ import (
 	"math"
 	"reflect"
 	"time"
+
+	mapset "github.com/deckarep/golang-set/v2"
 )
 
 // DeepSize reports the size of v in bytes, as reflect.Size, but also including
@@ -42,33 +44,19 @@ import (
 // zero values from sharing or reslicing, but without explicitly reslicing the
 // reflect package cannot touch them.
 func DeepSize(v any) int {
-	return int(valueSize(reflect.ValueOf(v), make(map[visit]bool)))
+	return int(valueSize(reflect.ValueOf(v), mapset.NewThreadUnsafeSet[uintptr]()))
 }
 
-type visit struct {
-	typ              reflect.Type
-	ptr              uintptr
-	length, capacity int
-}
-
-func valueSize(v reflect.Value, seen map[visit]bool) uintptr {
+func valueSize(v reflect.Value, seen mapset.Set[uintptr]) uintptr {
 	if !v.IsValid() {
 		return 0
 	}
 	base := v.Type().Size()
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Map, reflect.Slice:
-		if v.IsNil() {
+		if v.IsNil() || !seen.Add(v.Pointer()) {
 			return base
 		}
-		key := visit{typ: v.Type(), ptr: v.Pointer()}
-		if v.Kind() == reflect.Slice {
-			key.length, key.capacity = v.Len(), v.Cap()
-		}
-		if seen[key] {
-			return base
-		}
-		seen[key] = true
 	}
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
