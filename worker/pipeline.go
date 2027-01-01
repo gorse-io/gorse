@@ -16,7 +16,6 @@ package worker
 
 import (
 	"context"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +27,7 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/common/monitor"
 	"github.com/gorse-io/gorse/common/parallel"
+	"github.com/gorse-io/gorse/common/sizeof"
 	"github.com/gorse-io/gorse/common/util"
 	"github.com/gorse-io/gorse/config"
 	"github.com/gorse-io/gorse/logics"
@@ -81,50 +81,7 @@ func compressLabelsEmbeddings(pool *strutil.GoPool, labels any) any {
 // itemSize estimates the memory used by a cached item in bytes.
 func itemSize(item *data.Item) int64 {
 	const cacheEntrySize = 64
-	v := reflect.ValueOf(item).Elem()
-	return cacheEntrySize + int64(v.Type().Size()) + referencedSize(v)
-}
-
-// referencedSize estimates the memory referenced by v in bytes, not including v itself. It uses reflection because
-// labels read from MongoDB may contain BSON types.
-func referencedSize(v reflect.Value) int64 {
-	switch v.Kind() {
-	case reflect.String:
-		return int64(v.Len())
-	case reflect.Interface:
-		if v.IsNil() {
-			return 0
-		}
-		return int64(v.Elem().Type().Size()) + referencedSize(v.Elem())
-	case reflect.Slice:
-		size := int64(v.Len()) * int64(v.Type().Elem().Size())
-		switch v.Type().Elem().Kind() {
-		case reflect.String, reflect.Interface, reflect.Slice, reflect.Struct, reflect.Map:
-			for i := range v.Len() {
-				size += referencedSize(v.Index(i))
-			}
-		}
-		return size
-	case reflect.Struct:
-		var size int64
-		for i := range v.NumField() {
-			size += referencedSize(v.Field(i))
-		}
-		return size
-	case reflect.Map:
-		// The number of slots is a power of two, and maps with more than 8 slots are at most 7/8 full.
-		slots := 8
-		for v.Len() > 8 && v.Len() > slots/8*7 {
-			slots *= 2
-		}
-		size := 48 + int64(slots)*int64(v.Type().Key().Size()+v.Type().Elem().Size())
-		for iter := v.MapRange(); iter.Next(); {
-			size += referencedSize(iter.Key()) + referencedSize(iter.Value())
-		}
-		return size
-	default:
-		return 0
-	}
+	return cacheEntrySize + int64(sizeof.DeepSize(item))
 }
 
 type Pipeline struct {
