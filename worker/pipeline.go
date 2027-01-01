@@ -668,6 +668,16 @@ func (p *Pipeline) addReplacementCandidates(
 	return candidates, positiveExisting, negativeItems, nil
 }
 
+// decayScore lowers the score if decay is less than 1 and raises it if decay is greater than 1.
+// Negative scores (e.g. logits from factorization machines) are divided by decay, since
+// multiplication would move them in the opposite direction. The decay must be positive.
+func decayScore(score, decay float64) float64 {
+	if score < 0 {
+		return score / decay
+	}
+	return score * decay
+}
+
 func (p *Pipeline) applyReplacementDecay(
 	results []cache.Score,
 	positiveItems mapset.Set[string],
@@ -683,10 +693,10 @@ func (p *Pipeline) applyReplacementDecay(
 	for i := range updated {
 		switch {
 		case positiveItems != nil && positiveItems.Contains(updated[i].Id):
-			updated[i].Score *= p.Config.Recommend.Replacement.PositiveReplacementDecay
+			updated[i].Score = decayScore(updated[i].Score, p.Config.Recommend.Replacement.PositiveReplacementDecay)
 			changed = true
 		case negativeItems != nil && negativeItems.Contains(updated[i].Id):
-			updated[i].Score *= p.Config.Recommend.Replacement.ReadReplacementDecay
+			updated[i].Score = decayScore(updated[i].Score, p.Config.Recommend.Replacement.ReadReplacementDecay)
 			changed = true
 		}
 	}
