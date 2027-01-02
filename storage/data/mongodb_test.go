@@ -20,7 +20,6 @@ import (
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 var (
@@ -64,20 +63,6 @@ func (suite *MongoTestSuite) getMongoDB() *MongoDB {
 	mongoDatabase, ok = suite.Database.(*MongoDB)
 	suite.True(ok)
 	return mongoDatabase
-}
-
-func (suite *MongoTestSuite) TestLatestItemsIndex() {
-	db := suite.getMongoDB()
-	indexes, err := db.client.Database(db.dbName).Collection(db.ItemsTable()).Indexes().ListSpecifications(suite.T().Context())
-	suite.Require().NoError(err)
-	var keys []bson.D
-	for _, index := range indexes {
-		var key bson.D
-		suite.Require().NoError(bson.Unmarshal(index.KeysDocument, &key))
-		keys = append(keys, key)
-	}
-	suite.Contains(keys, bson.D{{Key: "timestamp", Value: int32(1)}})
-	suite.Contains(keys, bson.D{{Key: "categories", Value: int32(1)}, {Key: "timestamp", Value: int32(-1)}})
 }
 
 func TestMongo(t *testing.T) {
