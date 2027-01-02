@@ -18,8 +18,10 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorse-io/gorse/common/log"
 	"github.com/gorse-io/gorse/storage"
@@ -102,6 +104,42 @@ func (suite *PostgresTestSuite) SetupSuite() {
 	// create schema
 	err = suite.Init()
 	suite.NoError(err)
+}
+
+func (suite *PostgresTestSuite) TestCategoriesIndex() {
+	ctx := suite.T().Context()
+	db := suite.Database.(*SQLDatabase)
+	items := make([]Item, 200)
+	for i := range items {
+		items[i] = Item{ItemId: strconv.Itoa(i), Categories: []string{"common", strconv.Itoa(i)}, Timestamp: time.Unix(int64(i), 0)}
+	}
+	suite.NoError(db.BatchInsertItems(ctx, items))
+
+	// upgrade a table without the index
+	suite.NoError(db.gormDB.Exec("DROP INDEX " + categoriesIndexName).Error)
+	suite.NoError(db.Init())
+
+	// the planner has statistics about categories
+	var count int64
+	suite.NoError(db.gormDB.Raw("SELECT COUNT(*) FROM pg_stats WHERE tablename = ?", categoriesIndexName).Scan(&count).Error)
+	suite.Equal(int64(1), count)
+
+	// the index supports the category filter
+	tx, err := db.client.BeginTx(ctx, nil)
+	suite.NoError(err)
+	defer func() { suite.NoError(tx.Rollback()) }()
+	_, err = tx.Exec("SET LOCAL enable_seqscan = off")
+	suite.NoError(err)
+	rows, err := tx.Query("EXPLAIN SELECT item_id FROM " + db.ItemsTable() + ` WHERE is_hidden = false AND categories::jsonb @> '["7"]'::jsonb`)
+	suite.NoError(err)
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		suite.NoError(rows.Scan(&line))
+		plan.WriteString(line + "\n")
+	}
+	suite.Contains(plan.String(), categoriesIndexName)
 }
 
 func TestPostgres(t *testing.T) {
