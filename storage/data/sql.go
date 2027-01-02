@@ -203,6 +203,7 @@ type SQLDatabase struct {
 }
 
 const (
+	categoriesIndexName           = "categories_index"
 	searchIndexName               = "gorse_search_index"
 	mysqlSearchDocumentColumn     = "gorse_search_document"
 	sqliteSearchInsertTriggerName = searchIndexName + "_insert"
@@ -281,6 +282,19 @@ func (d *SQLDatabase) Init() error {
 		err := d.gormDB.AutoMigrate(Users{}, Items{}, Feedback{})
 		if err != nil {
 			return errors.WithStack(err)
+		}
+		// create index for category filters
+		if !d.gormDB.Migrator().HasIndex(d.ItemsTable(), categoriesIndexName) {
+			// Hidden items are indexed too, since the planner ignores the statistics of partial indexes.
+			err = d.gormDB.Exec(fmt.Sprintf("CREATE INDEX IF NOT EXISTS %s ON %s USING GIN ((categories::jsonb) jsonb_path_ops)", categoriesIndexName, d.ItemsTable())).Error
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			// Collect statistics, or the planner would use the index for categories with many items.
+			err = d.gormDB.Exec(fmt.Sprintf("ANALYZE %s", d.ItemsTable())).Error
+			if err != nil {
+				return errors.WithStack(err)
+			}
 		}
 	case SQLite:
 		// create tables
