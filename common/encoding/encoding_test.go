@@ -16,10 +16,30 @@ package encoding
 
 import (
 	"bytes"
+	"encoding/binary"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
+
+type eofWithDataReader struct {
+	data []byte
+	done bool
+}
+
+func (r *eofWithDataReader) Read(p []byte) (int, error) {
+	if r.done {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		r.done = true
+		return n, io.EOF
+	}
+	return n, nil
+}
 
 func TestReadWriteSlice(t *testing.T) {
 	a := []float32{1, 2, 3, 4}
@@ -52,4 +72,44 @@ func TestWriteGob(t *testing.T) {
 	err = ReadGob(buf, &b)
 	assert.NoError(t, err)
 	assert.Equal(t, a, b)
+}
+
+func TestReadWriteEmptyStringAndBytes(t *testing.T) {
+	buf := bytes.NewBuffer(nil)
+	err := WriteString(buf, "")
+	assert.NoError(t, err)
+	got, err := ReadString(bytes.NewReader(buf.Bytes()))
+	assert.NoError(t, err)
+	assert.Equal(t, "", got)
+
+	buf.Reset()
+	err = WriteBytes(buf, []byte{})
+	assert.NoError(t, err)
+	gotBytes, err := ReadBytes(bytes.NewReader(buf.Bytes()))
+	assert.NoError(t, err)
+	assert.Empty(t, gotBytes)
+}
+
+func TestReadBytesFinalChunkWithEOF(t *testing.T) {
+	buf := bytes.NewBuffer(nil)
+	err := WriteBytes(buf, []byte("hello"))
+	assert.NoError(t, err)
+	header := bytes.NewReader(buf.Bytes()[:4])
+	payload := &eofWithDataReader{data: buf.Bytes()[4:]}
+	got, err := ReadBytes(io.MultiReader(header, payload))
+	assert.NoError(t, err)
+	assert.Equal(t, []byte("hello"), got)
+}
+
+func TestReadNegativeLength(t *testing.T) {
+	buf := bytes.NewBuffer(nil)
+	assert.NoError(t, binary.Write(buf, binary.LittleEndian, int32(-1)))
+	_, err := ReadBytes(buf)
+	assert.Error(t, err)
+
+	buf.Reset()
+	assert.NoError(t, binary.Write(buf, binary.LittleEndian, int32(-5)))
+	var s []float32
+	err = ReadSlice(buf, &s)
+	assert.Error(t, err)
 }
