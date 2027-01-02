@@ -988,6 +988,67 @@ func (suite *WorkerTestSuite) TestReplacement() {
 	}, recommends)
 }
 
+func (suite *WorkerTestSuite) TestReplacementNegativeScores() {
+	ctx := suite.T().Context()
+	suite.Config.Recommend.DataSource.PositiveFeedbackTypes = []expression.FeedbackTypeExpression{
+		expression.MustParseFeedbackTypeExpression("p")}
+	suite.Config.Recommend.DataSource.ReadFeedbackTypes = []expression.FeedbackTypeExpression{
+		expression.MustParseFeedbackTypeExpression("n")}
+	suite.Config.Recommend.CacheExpire = 0
+	suite.Config.Recommend.Ranker.Type = "fm"
+	suite.Config.Recommend.Ranker.Recommenders = []string{"latest"}
+	suite.Config.Recommend.Replacement.EnableReplacement = true
+	suite.ClickThroughRateModel = new(mockFactorizationMachine)
+
+	// The mock model returns the item id as the score. Items 3, -2 and -6 are new to the user.
+	err := suite.DataClient.BatchInsertItems(ctx, []data.Item{
+		{ItemId: "3"}, {ItemId: "1"}, {ItemId: "0"}, {ItemId: "-2"}, {ItemId: "-4"}, {ItemId: "-5"}, {ItemId: "-6"},
+	})
+	suite.NoError(err)
+	err = suite.DataClient.BatchInsertFeedback(ctx, []data.Feedback{
+		{FeedbackType: "p", UserId: "0", ItemId: "1"},
+		{FeedbackType: "n", UserId: "0", ItemId: "0"},
+		{FeedbackType: "p", UserId: "0", ItemId: "-4"},
+		{FeedbackType: "n", UserId: "0", ItemId: "-4"},
+		{FeedbackType: "n", UserId: "0", ItemId: "-5"},
+	}, true, false, true)
+	suite.NoError(err)
+
+	for _, test := range []struct {
+		positiveDecay float64
+		readDecay     float64
+		expected      []cache.Score
+	}{
+		// Decay factors less than 1 move historical items down.
+		{0.8, 0.5, []cache.Score{
+			{Id: "3", Score: 3}, {Id: "1", Score: 0.8}, {Id: "0", Score: 0}, {Id: "-2", Score: -2},
+			{Id: "-4", Score: -5}, {Id: "-6", Score: -6}, {Id: "-5", Score: -10},
+		}},
+		// Decay factors equal to 1 keep the order of the ranker.
+		{1, 1, []cache.Score{
+			{Id: "3", Score: 3}, {Id: "1", Score: 1}, {Id: "0", Score: 0}, {Id: "-2", Score: -2},
+			{Id: "-4", Score: -4}, {Id: "-5", Score: -5}, {Id: "-6", Score: -6},
+		}},
+		// Decay factors greater than 1 move historical items up.
+		{4, 4, []cache.Score{
+			{Id: "1", Score: 4}, {Id: "3", Score: 3}, {Id: "0", Score: 0}, {Id: "-4", Score: -1},
+			{Id: "-5", Score: -1.25}, {Id: "-2", Score: -2}, {Id: "-6", Score: -6},
+		}},
+	} {
+		suite.Config.Recommend.Replacement.PositiveReplacementDecay = test.positiveDecay
+		suite.Config.Recommend.Replacement.ReadReplacementDecay = test.readDecay
+		suite.Recommend(ctx, []data.User{{UserId: "0"}}, nil)
+		recommendTime, err := suite.CacheClient.Get(ctx, cache.Key(cache.RecommendUpdateTime, "0")).Time()
+		suite.NoError(err)
+		recommends, err := suite.CacheClient.SearchScores(ctx, cache.Recommend, "0", nil, 0, -1)
+		suite.NoError(err)
+		for i := range test.expected {
+			test.expected[i].Timestamp = recommendTime
+		}
+		suite.Equal(test.expected, recommends)
+	}
+}
+
 func (suite *WorkerTestSuite) TestUserActivity() {
 	ctx := suite.T().Context()
 	err := suite.CacheClient.Set(ctx, cache.Time(cache.Key(cache.LastModifyUserTime, "0"), time.Now().AddDate(0, 0, -1)))

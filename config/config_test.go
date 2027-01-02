@@ -651,6 +651,21 @@ func (s *ValidateTestSuite) TestRecommendersExistence() {
 	s.Error(s.Validate())
 }
 
+func (s *ValidateTestSuite) TestReplacementDecay() {
+	s.NoError(s.Validate())
+	for _, decay := range []*float64{
+		&s.Recommend.Replacement.PositiveReplacementDecay,
+		&s.Recommend.Replacement.ReadReplacementDecay,
+	} {
+		defaultDecay := *decay
+		for _, invalid := range []float64{0, -1} {
+			*decay = invalid
+			s.Error(s.Validate(), invalid)
+		}
+		*decay = defaultDecay
+	}
+}
+
 func (s *ValidateTestSuite) TestSearchColumns() {
 	s.Recommend.Search.Columns = []string{"item.Labels.description"}
 	s.NoError(s.Validate())
