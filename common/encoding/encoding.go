@@ -18,12 +18,17 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/gob"
-	"github.com/pkg/errors"
 	"io"
+	"math"
+
+	"github.com/pkg/errors"
 )
 
 // WriteSlice writes matrix to byte stream.
 func WriteSlice[T any](w io.Writer, s []T) error {
+	if int64(len(s)) > math.MaxInt32 {
+		return errors.Errorf("slice length %d exceeds max int32", len(s))
+	}
 	if err := binary.Write(w, binary.LittleEndian, int32(len(s))); err != nil {
 		return errors.WithStack(err)
 	}
@@ -35,6 +40,9 @@ func ReadSlice[T any](r io.Reader, s *[]T) error {
 	var length int32
 	if err := binary.Read(r, binary.LittleEndian, &length); err != nil {
 		return errors.WithStack(err)
+	}
+	if length < 0 {
+		return errors.Errorf("invalid negative slice length: %d", length)
 	}
 	*s = make([]T, length)
 	return binary.Read(r, binary.LittleEndian, *s)
@@ -53,6 +61,9 @@ func ReadString(r io.Reader) (string, error) {
 
 // WriteBytes writes bytes to byte stream.
 func WriteBytes(w io.Writer, s []byte) error {
+	if int64(len(s)) > math.MaxInt32 {
+		return errors.Errorf("byte slice length %d exceeds max int32", len(s))
+	}
 	err := binary.Write(w, binary.LittleEndian, int32(len(s)))
 	if err != nil {
 		return err
@@ -73,20 +84,14 @@ func ReadBytes(r io.Reader) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data := make([]byte, length)
-	readCount := 0
-	for {
-		n, err := r.Read(data[readCount:])
-		if err != nil {
-			return nil, err
-		}
-		readCount += n
-		if readCount == len(data) {
-			return data, nil
-		} else if n == 0 {
-			return nil, errors.New("fail to read string")
-		}
+	if length < 0 {
+		return nil, errors.Errorf("invalid negative byte slice length: %d", length)
 	}
+	data := make([]byte, length)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 // WriteGob writes object to byte stream.
