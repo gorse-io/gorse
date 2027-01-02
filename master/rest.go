@@ -371,8 +371,14 @@ func (m *Master) dashboard(response http.ResponseWriter, request *http.Request) 
 func (m *Master) login(response http.ResponseWriter, request *http.Request) {
 	switch request.Method {
 	case http.MethodGet:
+		if m.checkLogin(request) {
+			http.Redirect(response, request, "/", http.StatusFound)
+			log.Logger().Info("GET /login", zap.Int("status_code", http.StatusFound))
+			return
+		}
 		log.Logger().Info("GET /login", zap.Int("status_code", http.StatusOK))
-		staticFileServer.ServeHTTP(response, request)
+		// The response depends on the login state, so it must not be cached.
+		noCache(staticFileServer).ServeHTTP(response, request)
 	case http.MethodPost:
 		name := request.FormValue("user_name")
 		pass := request.FormValue("password")
@@ -410,13 +416,14 @@ func (m *Master) login(response http.ResponseWriter, request *http.Request) {
 }
 
 func (m *Master) logout(response http.ResponseWriter, request *http.Request) {
-	cookie := &http.Cookie{
-		Name:   "session",
-		Value:  "",
-		Path:   "/",
-		MaxAge: -1,
+	for _, name := range []string{"session", "id_token"} {
+		http.SetCookie(response, &http.Cookie{
+			Name:   name,
+			Value:  "",
+			Path:   "/",
+			MaxAge: -1,
+		})
 	}
-	http.SetCookie(response, cookie)
 	http.Redirect(response, request, "/login", http.StatusFound)
 	log.Logger().Info(fmt.Sprintf("%s %s", request.Method, request.RequestURI), zap.Int("status_code", http.StatusFound))
 }
