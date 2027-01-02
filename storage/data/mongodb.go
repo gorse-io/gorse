@@ -200,6 +200,12 @@ func (db *MongoDB) Init() error {
 	if err != nil {
 		return errors.WithStack(err)
 	}
+	_, err = d.Collection(db.ItemsTable()).Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "categories", Value: 1}, {Key: "timestamp", Value: -1}},
+	})
+	if err != nil {
+		return errors.WithStack(err)
+	}
 	return nil
 }
 
