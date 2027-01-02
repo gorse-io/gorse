@@ -45,6 +45,10 @@ func (suite *QdrantTestSuite) SetupSuite() {
 	suite.NoError(err)
 }
 
+func (suite *QdrantTestSuite) TestTablePrefix() {
+	suite.testTablePrefix(qdrantUri)
+}
+
 func (suite *QdrantTestSuite) TestQuantization() {
 	suite.testQuantization(QuantizationNone, 0)
 	suite.testQuantization(QuantizationRQ, 0)

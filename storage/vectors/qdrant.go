@@ -49,7 +49,7 @@ func init() {
 		if err != nil {
 			return nil, errors.WithStack(err)
 		}
-		return database, nil
+		return withTablePrefix(database, tablePrefix), nil
 	})
 }
 

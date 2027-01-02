@@ -120,6 +120,7 @@ func TestUnmarshal(t *testing.T) {
 	text = strings.ReplaceAll(text, "table_prefix = \"\"", "table_prefix = \"gorse_\"")
 	text = strings.ReplaceAll(text, "cache_table_prefix = \"gorse_\"", "cache_table_prefix = \"gorse_cache_\"")
 	text = strings.ReplaceAll(text, "data_table_prefix = \"gorse_\"", "data_table_prefix = \"gorse_data_\"")
+	text = strings.ReplaceAll(text, "vector_table_prefix = \"gorse_\"", "vector_table_prefix = \"gorse_vector_\"")
 	text = strings.ReplaceAll(text, "http_cors_domains = []", "http_cors_domains = [\".*\"]")
 	text = strings.ReplaceAll(text, "http_cors_methods = []", "http_cors_methods = [\"GET\",\"PATCH\",\"POST\"]")
 	text = strings.ReplaceAll(text, "issuer = \"\"", "issuer = \"https://accounts.google.com\"")
@@ -150,6 +151,7 @@ func TestUnmarshal(t *testing.T) {
 			assert.Equal(t, "gorse_cache_", config.Database.CacheTablePrefix)
 			assert.Equal(t, "gorse_cache_client", config.Database.CacheClientName)
 			assert.Equal(t, "gorse_data_", config.Database.DataTablePrefix)
+			assert.Equal(t, "gorse_vector_", config.Database.VectorTablePrefix)
 			assert.Equal(t, "READ-UNCOMMITTED", config.Database.MySQL.IsolationLevel)
 			assert.Equal(t, 0, config.Database.MySQL.MaxOpenConns)
 			assert.Equal(t, 0, config.Database.MySQL.MaxIdleConns)
@@ -415,6 +417,7 @@ func TestTablePrefixCompat(t *testing.T) {
 	text := string(data)
 	text = strings.ReplaceAll(text, "cache_table_prefix = \"\"", "")
 	text = strings.ReplaceAll(text, "data_table_prefix = \"\"", "")
+	text = strings.ReplaceAll(text, "vector_table_prefix = \"\"", "")
 	text = strings.ReplaceAll(text, "table_prefix = \"\"", "table_prefix = \"gorse_\"")
 	path := filepath.Join(t.TempDir(), "config.toml")
 	err = os.WriteFile(path, []byte(text), os.ModePerm)
@@ -425,6 +428,7 @@ func TestTablePrefixCompat(t *testing.T) {
 	assert.Equal(t, "gorse_", config.Database.TablePrefix)
 	assert.Equal(t, "gorse_", config.Database.CacheTablePrefix)
 	assert.Equal(t, "gorse_", config.Database.DataTablePrefix)
+	assert.Equal(t, "gorse_", config.Database.VectorTablePrefix)
 }
 
 func TestNonPersonalizedConfig(t *testing.T) {

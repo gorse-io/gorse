@@ -42,6 +42,9 @@ cache_client_name = "gorse_cache_client"
 # The naming prefix for tables (collections, keys) in data storage databases. The default value is `table_prefix`.
 data_table_prefix = ""
 
+# The naming prefix for collections in vector databases. The default value is `table_prefix`.
+vector_table_prefix = ""
+
 [database.mysql]
 
 # Transaction isolation level. The default value is "READ-UNCOMMITTED".
